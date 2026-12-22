@@ -1,0 +1,57 @@
+# Running in Claude Code
+
+Claude reviews with `pr-review-toolkit`; Codex reviews through the `codex` plugin (`codex@openai-codex`). Both plugins, Node.js and a signed-in Codex CLI are required. You are the arbiter.
+
+## Check
+
+`/codex:adversarial-review` cannot be called through the Skill tool (`disable-model-invocation`), so locate and run the script behind it:
+
+```bash
+node -p "const p=require('path'),d=process.env.CLAUDE_CONFIG_DIR||p.join(os.homedir(),'.claude');p.join(require(p.join(d,'plugins','installed_plugins.json')).plugins['codex@openai-codex'][0].installPath,'scripts','codex-companion.mjs')"
+node "<companion>" setup --json   # "ready" must be true
+```
+
+If Codex is not ready, point the user to `/codex:setup`.
+
+## Review
+
+Start Codex first, so both run at the same time.
+
+**Codex**: Bash with `run_in_background: true`:
+
+```bash
+node "<companion>" adversarial-review --json --cwd "<worktree>" --base <BASE_SHA> "<focus text, if any>" > "<scratchpad>/codex-review.json"
+```
+
+Findings are in `.result.findings`. If `.result` is null or `.codex.status` is not 0, the review failed: see `.parseError` and `.codex.stderr`.
+
+**Claude**: Skill tool, `pr-review-toolkit:review-pr`, args `code tests errors types comments parallel`. Leave out `simplify`: that agent edits code. The command looks at the current directory's `git diff` by default, which is the wrong code here, so every agent prompt must include:
+
+- the worktree's absolute path, and that all files are read from there
+- the exact diff command: `git -C "<worktree>" diff <BASE_SHA>..HEAD`
+- the PR title, its purpose and the user's focus text
+- read-only: no edits, no commits, no GitHub comments, and no running the PR's code
+- for each finding: severity, `file:line`, the failure scenario, and the evidence
+
+Skip the aspects the diff does not touch.
+
+## Refute
+
+- **Claude's findings → Codex.** Write the refutation brief to a file and run it in the background (without `--write`, the task is read-only). The answer is in `.rawOutput`.
+
+  ```bash
+  node "<companion>" task --fresh --json --cwd "<worktree>" --prompt-file "<scratchpad>/codex-refute.md" > "<scratchpad>/codex-refute.json"
+  ```
+
+- **Codex's findings → Claude.** Use a fresh `general-purpose` agent, so the judge is not anchored on this conversation. One agent can take all of them; split only when there are many in unrelated areas.
+
+## Clean up
+
+Codex leaves a background broker running for each worktree, which on Windows locks the directory, and the plugin only stops the one for the main checkout. Once both Codex runs have ended, stop this worktree's broker with the plugin's own hook (same directory as `<companion>`) before removing the worktree. Use forward slashes in the paths:
+
+```bash
+echo '{"cwd":"<worktree>"}' | node "<companion dir>/session-lifecycle-hook.mjs" SessionEnd
+sleep 1
+```
+
+Never kill Codex processes by name; the user's other sessions and the Codex app use them too.
