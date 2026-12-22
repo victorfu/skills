@@ -17,7 +17,7 @@
     "skills/pr-cross-review/agents/openai.yaml": "e3a895a4ed1d0ff59aa44195c8b88402104ee339e943a64a991e64ce24933d83",
     "skills/pr-cross-review/references/claude-code.md": "109732ad271ceab3bfa690df8fa7b2ae7a03be08cb2e99ad31cda51d20a816d2",
     "skills/pr-cross-review/references/codex.md": "59b01b5bcd8802d2c6a2ff16095c97fd97c52469d23cd873cab73d23296e3bfa",
-    "skills/pr-cross-review/scripts/claude_review.py": "c10c170d92a7a7abe8215271ff77b351d6dd76ce14668bb9ded7d4244a13ad47",
+    "skills/pr-cross-review/scripts/claude_review.py": "db4fa2bf910210826cf97e6085ec6b531878b088ab269d75d13ef56ff4bab4ff",
     "skills/resolve-github-issue/SKILL.md": "181b440af0ec237ae9e5a3a459264f9708657b0c027cfdcbb613b3981fc5a3bf",
     "skills/resolve-github-issue/agents/openai.yaml": "8cf2450cde5dd9b9696b4161ae5800a13ad962baa01c0cb0eb2041f95501c0a1",
     "skills/resolve-github-issue/references/auto-fix.md": "21881697622fa56790d78259cd810fd0e729c04da9255a396ed823e551d0d941",

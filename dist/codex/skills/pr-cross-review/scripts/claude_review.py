@@ -14,8 +14,8 @@ user or project hooks and plugins (an administrator's managed ones still apply),
 nothing in the PR can make it run code.
 
 Prints one JSON object, except with --print-prompt. review and refute: {"result",
-"error", "warnings", "claude"}, exit 0 only when result is set; 1 means claude
-failed, 2 that it was never started. --output holds an unfinished report, with
+"error", "warnings", "claude"}, exit 0 only when result is set; 2 means the
+input was rejected, 1 any later failure. --output holds an unfinished report, with
 claude's pid, until the run ends. setup: {"ready", ...}, exit 0 only when ready.
 Uses only the Python standard library; runs on Windows, macOS and Linux.
 """
@@ -108,6 +108,7 @@ def fail(message):
 def find_program(name):
     """Look name up on PATH only: Windows and shutil.which also try the current directory, which may hold the PR's files."""
     suffixes = os.environ.get('PATHEXT', '.COM;.EXE;.BAT;.CMD').split(';') if os.name == 'nt' else ['']
+    suffixes = [suffix for suffix in suffixes if suffix] or ['']
     for folder in os.environ.get('PATH', '').split(os.pathsep):
         folder = folder.strip('"')
         if os.path.isabs(folder):
@@ -322,6 +323,8 @@ def run_claude(args, cwd, prompt, schema, claims, report):
         report.update(result=reply['structured_output'], error=None)
     except (ValueError, OSError) as error:
         report['error'] = str(error)
+    finally:
+        info['pid'] = None
 
 
 def report_text(report):
@@ -340,7 +343,11 @@ def configure_process():
     # Keeps claude too from running programs found in its current directory, the PR's worktree.
     os.environ['NoDefaultCurrentDirectoryInExePath'] = '1'
     # Exit through the cleanup code, so that claude does not outlive this script. Windows cannot intercept a forced kill.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    for name in ('SIGTERM', 'SIGHUP'):
+        number = getattr(signal, name, None)
+        # Claude runs in its own session and gets no hangup itself. An inherited ignore (nohup) is kept.
+        if number is not None and signal.getsignal(number) != signal.SIG_IGN:
+            signal.signal(number, lambda received, _: sys.exit(128 + received))
 
 
 def prepare(args):

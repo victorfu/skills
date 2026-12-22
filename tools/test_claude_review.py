@@ -346,7 +346,7 @@ class ClaudeReviewTests(unittest.TestCase):
         code = ('import subprocess, sys, time\n'
                 'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])\n'
                 'print(child.pid, flush=True); print("retrying", file=sys.stderr, flush=True); time.sleep(120)')
-        (status, out, err), elapsed = self.run_stand_in(code, 5)
+        (status, out, err), elapsed = self.run_stand_in(code, 15)
         self.assertIsNone(status)
         self.assertIn(b'retrying', err)
         self.assertLess(elapsed, 60)
@@ -354,6 +354,27 @@ class ClaudeReviewTests(unittest.TestCase):
         while alive(int(out)) and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertFalse(alive(int(out)))
+
+    @unittest.skipIf(os.name == 'nt', 'Windows cannot intercept a forced kill')
+    def test_signals_stop_claude_too(self):
+        folder, pid_file = self.dir / 'fakebin', self.dir / 'claude.pid'
+        folder.mkdir()
+        (folder / 'claude').write_text(f'#!/bin/sh\necho $$ > "{pid_file}"\nexec sleep 120\n', encoding='utf-8')
+        (folder / 'claude').chmod(0o755)
+        env = {**os.environ, 'PATH': f'{folder}{os.pathsep}{os.environ["PATH"]}'}
+        for name in ('SIGTERM', 'SIGHUP'):
+            with self.subTest(name):
+                pid_file.unlink(missing_ok=True)
+                script = subprocess.Popen([sys.executable, str(SCRIPT), 'review', '--cwd', str(self.repo), '--base', self.base],
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+                self.addCleanup(script.kill)
+                deadline = time.monotonic() + 30
+                while not (pid_file.exists() and pid_file.read_text().strip()) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                pid = int(pid_file.read_text())
+                script.send_signal(getattr(signal, name))
+                self.assertEqual(script.wait(timeout=30), 128 + getattr(signal, name))
+                self.assertFalse(alive(pid))
 
     def test_leftover_child_does_not_delay_the_answer(self):
         code = ('import subprocess, sys\n'

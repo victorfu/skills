@@ -14,7 +14,7 @@
     "skills/pr-cross-review/SKILL.md": "653719dd98ad1d9893901f9aec03d701d13b27400fddd38482513ba9a02c5da9",
     "skills/pr-cross-review/references/claude-code.md": "109732ad271ceab3bfa690df8fa7b2ae7a03be08cb2e99ad31cda51d20a816d2",
     "skills/pr-cross-review/references/codex.md": "59b01b5bcd8802d2c6a2ff16095c97fd97c52469d23cd873cab73d23296e3bfa",
-    "skills/pr-cross-review/scripts/claude_review.py": "c10c170d92a7a7abe8215271ff77b351d6dd76ce14668bb9ded7d4244a13ad47",
+    "skills/pr-cross-review/scripts/claude_review.py": "db4fa2bf910210826cf97e6085ec6b531878b088ab269d75d13ef56ff4bab4ff",
     "skills/resolve-github-issue/SKILL.md": "2d011211e4740757fb9587dc885c4065eb72df0dbd8aeb41d1263ce296ed7c1c",
     "skills/resolve-github-issue/references/auto-fix.md": "21881697622fa56790d78259cd810fd0e729c04da9255a396ed823e551d0d941",
     "skills/resolve-github-issue/references/github-workflow.md": "a26fa99fa06654009ff1df730e0efc1a2f3e8a44730ccf798c7e3281f82db6c2",
