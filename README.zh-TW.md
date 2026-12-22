@@ -151,7 +151,7 @@ $devflow:pr-cross-review 123
 /devflow:pr-cross-review https://github.com/OWNER/REPO/pull/123 著重並行處理與錯誤處理
 ```
 
-Claude 與 Codex 會在獨立的 worktree 各自審查 PR，看不到對方的發現；接著每項發現交給另一方嘗試反駁，最後由你啟動流程的那個客戶端核對引用的程式碼後裁決。報告會列出該修正的問題、需要你判斷的項目，以及被推翻的發現。
+Claude 與 Codex 會在與你的 checkout 分開的 worktree 各自審查 PR，看不到對方的發現；接著只有一方提出的發現會交給另一方嘗試反駁，最後由你啟動流程的那個客戶端核對引用的程式碼後裁決。報告會列出該修正的問題、需要你判斷的項目，以及被推翻的發現。
 
 | 從哪裡啟動 | Claude 的審查 | Codex 的審查 |
 | --- | --- | --- |
@@ -160,7 +160,7 @@ Claude 與 Codex 會在獨立的 worktree 各自審查 PR，看不到對方的�
 
 PR 的程式碼會同時送到 Anthropic 與 OpenAI，並使用兩邊帳號的額度。Codex 的 sandbox 會擋住 Claude 的網路，因此這支腳本需要你核准在 sandbox 外執行。Codex 會先問你是否同意把程式碼送到 Anthropic；想省略這一步，可以在叫用時直接說明，例如「可以把這個 PR 的程式碼送到 Anthropic 給 Claude 審查」。
 
-它不會修改程式碼、commit、push 或在 GitHub 留言，除非你要求，也不會執行 PR 的程式碼或測試；審查後會詢問是否要發布或修正，你同意才會執行。任一方未安裝或未登入時會直接停止，不會只用一方繼續。腳本有離線測試，`setup` 與 `refute` 也已在 Windows 上用真的 Claude CLI 試過。已在 Windows 的 Codex 上，用一個已 merge 的小型 PR 從頭到尾跑過一次；兩方都沒有發現問題，因此略過了互相反駁，這一步尚未在完整流程中驗證。Claude Code 端也尚未從這個 plugin 驗證。
+它不會修改程式碼、commit、push 或在 GitHub 留言；除非你要求，也不會執行 PR 的程式碼或測試。審查後會詢問是否要發布或修正，你同意才會執行。任一方未安裝或未登入時會直接停止，不會只用一方繼續。腳本有離線測試，`setup` 與 `refute` 也已在 Windows 上用真的 Claude CLI 試過。已在 Windows 的 Codex 上，用一個已 merge 的小型 PR 從頭到尾跑過一次；兩方都沒有發現問題，因此略過了互相反駁，這一步尚未在完整流程中驗證。Claude Code 端也尚未從這個 plugin 驗證。
 
 ### 完整審查 repository，先討論再修正
 

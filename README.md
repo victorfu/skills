@@ -151,7 +151,7 @@ $devflow:pr-cross-review 123
 /devflow:pr-cross-review https://github.com/OWNER/REPO/pull/123 focus on concurrency and error handling
 ```
 
-Claude and Codex each review the PR in a separate worktree without seeing the other's findings. Each finding then goes to the other side to refute, and the client you started from checks the cited code before making the final call. The report lists what to fix, what needs your decision and which findings were refuted.
+Claude and Codex each review the PR, in a worktree separate from your checkout, without seeing the other's findings. Each finding raised by only one side then goes to the other to refute, and the client you started from checks the cited code before making the final call. The report lists what to fix, what needs your decision and which findings were refuted.
 
 | Started from | Claude's review | Codex's review |
 | --- | --- | --- |

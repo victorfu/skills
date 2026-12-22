@@ -13,17 +13,19 @@ node "<companion>" setup --json   # "ready" must be true
 
 If Codex is not ready, point the user to `/codex:setup`.
 
+Also confirm that `pr-review-toolkit:review-pr` is among the skills you can call. If it is not, stop before anything is sent to Codex and ask the user to install the `pr-review-toolkit` plugin.
+
 ## Review
 
-Start Codex first, so both run at the same time.
+Write `<scratchpad>/brief.md` with the Write tool: a first line `PR title: <title>`, the PR's purpose in a few lines, and the user's focus text. Start Codex first, so both run at the same time.
 
-**Codex**: Bash with `run_in_background: true`:
+**Codex**: Bash with `run_in_background: true`. Pass the brief exactly like this: the shell does not evaluate what `$(cat ...)` returns, and after `--` the script does not read it as options.
 
 ```bash
-node "<companion>" adversarial-review --json --cwd "<worktree>" --base <BASE_SHA> "<focus text, if any>" > "<scratchpad>/codex-review.json"
+node "<companion>" adversarial-review --json --cwd "<worktree>" --base <BASE_SHA> -- "$(cat "<scratchpad>/brief.md")" > "<scratchpad>/codex-review.json"
 ```
 
-Findings are in `.result.findings`. If `.result` is null or `.codex.status` is not 0, the review failed: see `.parseError` and `.codex.stderr`.
+Findings are in `.result.findings`. If the command exits non-zero, `.result` is null or `.codex.status` is not 0, the review failed: see `.parseError` and `.codex.stderr`.
 
 **Claude**: Skill tool, `pr-review-toolkit:review-pr`, args `code tests errors types comments parallel`. Leave out `simplify`: that agent edits code. The command looks at the current directory's `git diff` by default, which is the wrong code here, so every agent prompt must include:
 
@@ -37,7 +39,7 @@ Skip the aspects the diff does not touch.
 
 ## Refute
 
-- **Claude's findings → Codex.** Write the refutation brief to a file and run it in the background (without `--write`, the task is read-only). The answer is in `.rawOutput`.
+- **Claude's findings → Codex.** Write the refutation brief to a file and run it in the background (without `--write`, the task is read-only). Ask for one line per claim id. The answer is in `.rawOutput`. If the command exits non-zero, `.status` is not 0 or `.rawOutput` is empty, the run failed, even if there is some text; the JSON does not say why.
 
   ```bash
   node "<companion>" task --fresh --json --cwd "<worktree>" --prompt-file "<scratchpad>/codex-refute.md" > "<scratchpad>/codex-refute.json"
