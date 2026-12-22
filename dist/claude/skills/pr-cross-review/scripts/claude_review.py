@@ -3,15 +3,17 @@
 
 The counterpart of Codex's plugin for Claude Code, for clients that are not Claude Code:
 
-  setup                                   is claude installed, signed in and reachable?
+  setup                                   is claude installed, signed in and reachable, and where does it send code?
   review --cwd W --base SHA --brief F     adversarial review of SHA..HEAD in worktree W
   refute --cwd W --base SHA --claims F    try to refute a JSON list of claims
+  review|refute ... --destination D       required: setup's "destination", as the user agreed to it
   review|refute ... --print-prompt        print the prompt only, for another reviewer
 
 Claude gets only Read, Grep and Glob, confined to the worktree (plus a temporary
 directory holding a large diff): no shell, web, MCP servers, project settings, or
 user or project hooks and plugins (an administrator's managed ones still apply), so
-nothing in the PR can make it run code.
+nothing in the PR can make it run code. Relative PATH entries are dropped for the
+same reason: claude starts in the worktree.
 
 Prints one JSON object, except with --print-prompt. review and refute: {"result",
 "error", "warnings", "claude"}, exit 0 only when result is set; 2 means the
@@ -20,9 +22,11 @@ claude's pid, until the run ends. setup: {"ready", ...}, exit 0 only when ready.
 Uses only the Python standard library; runs on Windows, macOS and Linux.
 """
 import argparse
+import copy
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import subprocess
@@ -31,6 +35,14 @@ import tempfile
 from urllib.parse import urlsplit
 
 INLINE_DIFF_CHARS = 200_000
+# A larger diff is split into files that one Read call returns whole.
+PART_CHARS, PART_LINES, READ_LINE_CHARS = 40_000, 1_500, 2_000
+# A changed file past this size is left out of the diff: git's whole output is held in memory.
+LARGE_FILE_BYTES = 5_000_000
+# Shown by git diff only with this option when the PR's .gitmodules says ignore.
+DIFF_OPTIONS = ('--no-ext-diff', '--no-textconv', '--ignore-submodules=none')
+REQUIRED_FLAGS = ('--safe-mode', '--restricted', '--strict-mcp-config', '--json-schema')
+VERDICTS = ('CONFIRMED', 'REFUTED', 'UNCERTAIN')
 TOOLS = 'Read,Grep,Glob'
 SEVERITY = {'type': 'string', 'enum': ['critical', 'high', 'medium', 'low']}
 
@@ -47,7 +59,7 @@ REVIEW_SCHEMA = record({
         'line_end': {'type': 'integer'}, 'failure_scenario': TEXT, 'evidence': TEXT, 'recommendation': TEXT})},
     'not_checked': {'type': 'array', 'items': TEXT}})
 REFUTE_SCHEMA = record({'verdicts': {'type': 'array', 'items': record({
-    'id': TEXT, 'verdict': {'type': 'string', 'enum': ['CONFIRMED', 'REFUTED', 'UNCERTAIN']}, 'evidence': TEXT,
+    'id': TEXT, 'verdict': {'type': 'string', 'enum': list(VERDICTS)}, 'evidence': TEXT,
     'introduced_by_pr': {'type': 'string', 'enum': ['yes', 'no', 'unclear']}, 'severity': SEVERITY})}})
 
 COMMON = '''Work read-only: do not edit files, commit, post anything, or run the project's code. Read files only inside the worktree, plus any file this prompt names.
@@ -57,7 +69,8 @@ The project's own rules (CLAUDE.md, AGENTS.md, .claude/rules/) count as evidence
 Cite paths relative to the worktree root, and line numbers as they are in the worktree after the change.
 
 Worktree: {cwd}
-Diff command, if you can run one: git -C "{cwd}" diff {base}..HEAD
+Diff command, if you can run one: git -C "{cwd}" diff {options} {base}..HEAD
+Keep those options: without them git can run a program the repository names, or leave out a submodule change.
 The pull request can make git call a text file binary through .gitattributes; add --text to see such a change.
 '''
 
@@ -105,40 +118,74 @@ def fail(message):
     raise ValueError(message)
 
 
-def find_program(name):
-    """Look name up on PATH only: Windows and shutil.which also try the current directory, which may hold the PR's files."""
+def absolute_folders(path):
+    """The PATH entries that do not depend on the current directory, which may hold the PR's files."""
+    folders = [folder.strip('"') for folder in path.split(os.pathsep)]
+    return [folder for folder in folders if os.path.isabs(folder)]
+
+
+def find_programs(name):
+    """Yield every name on PATH, in order. Windows and shutil.which also try the current directory; this does not."""
     suffixes = os.environ.get('PATHEXT', '.COM;.EXE;.BAT;.CMD').split(';') if os.name == 'nt' else ['']
     suffixes = [suffix for suffix in suffixes if suffix] or ['']
-    for folder in os.environ.get('PATH', '').split(os.pathsep):
-        folder = folder.strip('"')
-        if os.path.isabs(folder):
-            for suffix in suffixes:
-                path = os.path.join(folder, name + suffix)
-                if os.path.exists(path) and not os.path.isdir(path) and os.access(path, os.X_OK):
-                    return path
-    return None
+    for folder in absolute_folders(os.environ.get('PATH', '')):
+        for suffix in suffixes:
+            path = os.path.join(folder, name + suffix)
+            if os.path.exists(path) and not os.path.isdir(path) and os.access(path, os.X_OK):
+                yield path
 
 
-def git(cwd, *args):
+def find_program(name):
+    return next(find_programs(name), None)
+
+
+def git(cwd, *args, given=None):
+    """Run git and return what it prints; given is text for its standard input."""
     program = find_program('git') or fail('git not found on PATH')
-    result = subprocess.run([program, '-C', str(cwd), *args], stdin=subprocess.DEVNULL, capture_output=True)
+    source = {'stdin': subprocess.DEVNULL} if given is None else {'input': given.encode('utf-8')}
+    result = subprocess.run([program, '-C', str(cwd), *args], capture_output=True, **source)
     if result.returncode:
         fail(f"git {args[0]} failed: {result.stderr.decode('utf-8', 'replace').strip()}")
     return result.stdout.decode('utf-8', 'replace')
 
 
+def large_files(cwd, raw):
+    """The changed files, from git diff --raw -z, that are over LARGE_FILE_BYTES before or after the change."""
+    paths = {}
+    fields = raw.split('\0')
+    for details, path in zip(fields[::2], fields[1::2]):
+        modes, names = details.lstrip(':').split()[:2], details.split()[2:4]
+        for mode, name in zip(modes, names):
+            if mode != '160000' and name.strip('0'):  # not a submodule, and the file exists on this side
+                paths.setdefault(name, []).append(path)
+    if not paths:
+        return []
+    # Only the changed files are asked about: a size for every file would make a partial clone download them all.
+    sizes = git(cwd, 'cat-file', '--batch-check=%(objectname) %(objectsize)', given='\n'.join(paths) + '\n')
+    large = []
+    for line in sizes.splitlines():
+        name, _, size = line.partition(' ')
+        if size.isdigit() and int(size) > LARGE_FILE_BYTES:
+            large += paths.get(name, [])
+    return list(dict.fromkeys(large))
+
+
 def collect_changes(cwd, base):
-    """Return the diffstat, the diff, and the changed files whose content the diff cannot show."""
-    def diff(*options, path=None):
+    """Return the diffstat, the diff, and the changed files whose content the diff does not show."""
+    def diff(*options, paths=()):
         # The user's own diff settings (colors, external tools, text conversion) must not change what Claude reads.
-        paths = ['--', f':(top,literal){path}'] if path else ['--']
-        return git(cwd, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', *options, f'{base}..HEAD', *paths)
-    stat, text, hidden = diff('--stat'), diff(), []
-    for entry in diff('--numstat', '--no-renames', '-z').split('\0'):
-        if entry.startswith('-\t-\t'):
+        return git(cwd, 'diff', *DIFF_OPTIONS, '--no-color', *options, f'{base}..HEAD', '--', *paths)
+    # First, so that a partial clone fetches the changed files in one go.
+    counts = diff('--numstat', '--no-renames', '-z')
+    # Left out whatever git or the PR's .gitattributes calls them: the diff of one could use up the memory.
+    hidden = large_files(cwd, diff('--raw', '--no-abbrev', '--no-renames', '-z'))
+    stat = diff('--stat')
+    text = diff(paths=[':(top)', *(f':(top,exclude,literal){path}' for path in hidden)] if hidden else ())
+    for entry in counts.split('\0'):
+        path = entry[4:]
+        if entry.startswith('-\t-\t') and path not in hidden:
             # Git calls it binary, but the PR's own .gitattributes can say that about any file.
-            path = entry[4:]
-            shown = diff('--text', '--no-renames', path=path)
+            shown = diff('--text', '--no-renames', paths=[f':(top,literal){path}'])
             if shown and '\0' not in shown:
                 text += shown
             else:
@@ -146,17 +193,32 @@ def collect_changes(cwd, base):
     return stat, text, hidden
 
 
+def split_diff(diff):
+    """Cut the diff at line ends into parts that one Read call returns whole."""
+    parts, lines, size = [], [], 0
+    for line in diff.splitlines(keepends=True):
+        if lines and (size + len(line) > PART_CHARS or len(lines) >= PART_LINES):
+            parts.append(''.join(lines))
+            lines, size = [], 0
+        lines.append(line)
+        size += len(line)
+    return parts + [''.join(lines)]
+
+
 def find_claude():
-    found = find_program('claude')
-    if not found:
-        fail('Claude Code CLI not found on PATH; install it from https://code.claude.com')
-    if found.lower().endswith(('.cmd', '.bat')):
+    wrapper = None
+    for found in find_programs('claude'):
+        if not found.lower().endswith(('.cmd', '.bat')):
+            return found
         # A batch wrapper re-parses arguments and would break the JSON schema, so use the program behind it.
         native = Path(found).parent / 'node_modules/@anthropic-ai/claude-code/bin/claude.exe'
-        if not native.is_file():
-            fail(f'{found} is a batch wrapper and no claude.exe was found behind it; install the native Claude Code build')
-        found = str(native)
-    return found
+        if native.is_file():
+            return str(native)
+        wrapper = wrapper or found
+    if wrapper:
+        fail(f'{wrapper} is a batch wrapper and no claude.exe was found behind it or later on PATH; '
+             'install the native Claude Code build')
+    fail('Claude Code CLI not found on PATH; install it from https://code.claude.com')
 
 
 def stop_tree(process):
@@ -177,27 +239,78 @@ def stop_tree(process):
     process.wait()
 
 
+# A signal that arrives while claude is being started waits here until the new process can be stopped.
+SIGNALS = {'starting': False, 'pending': None}
+
+
+def on_signal(received, _frame=None):
+    if SIGNALS['starting']:
+        SIGNALS['pending'] = received
+    else:
+        sys.exit(128 + received)
+
+
 def run_process(command, cwd, prompt, timeout, folder, on_start):
     """Run command; return its exit status (None after a timeout), stdout and stderr."""
     # Files instead of pipes: a leftover child holding a pipe open would block the read long after the timeout.
     names = [folder / name for name in ('stdin', 'stdout', 'stderr')]
     names[0].write_bytes(prompt.encode('utf-8'))
     with open(names[0], 'rb') as source, open(names[1], 'wb') as out, open(names[2], 'wb') as err:
-        process = subprocess.Popen(command, cwd=cwd, stdin=source, stdout=out, stderr=err, start_new_session=os.name != 'nt')
+        process = None
+        SIGNALS.update(starting=True, pending=None)
         try:
+            process = subprocess.Popen(command, cwd=cwd, stdin=source, stdout=out, stderr=err, start_new_session=os.name != 'nt')
+            SIGNALS['starting'] = False
+            if SIGNALS['pending'] is not None:
+                sys.exit(128 + SIGNALS['pending'])
             on_start(process.pid)
             status = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             status = None
         finally:
-            if process.poll() is None:
+            SIGNALS['starting'] = False
+            if process is not None and process.poll() is None:
                 stop_tree(process)
     return status, names[1].read_bytes(), names[2].read_bytes()
 
 
-def network():
+def auth_status(claude):
+    """Claude's own account of its login and provider, asked the way the review runs: without the user's settings files."""
+    result = subprocess.run([claude, '--safe-mode', '--restricted', 'auth', 'status'], stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=30)
+    try:
+        status = json.loads(result.stdout.decode('utf-8', 'replace') or '{}')
+    except ValueError:
+        status = None
+    return status if isinstance(status, dict) else {}
+
+
+def destination(status):
+    """Name where claude sends the code: its provider, and the hosts of any gateway address in the environment.
+
+    An address that an administrator's managed settings set is not visible here.
+    """
+    provider = status.get('apiProvider')
+    if provider == 'firstParty':
+        name = 'Anthropic'
+    else:
+        name = f'provider {provider}' if provider and isinstance(provider, str) else 'an unknown provider'
+    hosts = []
+    for variable in sorted(os.environ):
+        url = os.environ[variable]
+        if variable.upper().startswith('ANTHROPIC_') and variable.upper().endswith('BASE_URL') and url:
+            try:
+                # The host only: the rest of a gateway address can hold a key.
+                host = urlsplit(url if '://' in url else f'https://{url}').hostname
+            except ValueError:
+                host = None
+            hosts.append(host or f'an unreadable {variable}')
+    return name + (f" through {', '.join(dict.fromkeys(hosts))}" if hosts else '')
+
+
+def network(target_name):
     """Can the API, or the proxy in front of it, be reached? None when another provider or gateway is configured."""
-    if any(os.environ.get(name) for name in ('ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY')):
+    if target_name != 'Anthropic':
         return None
     target = ('api.anthropic.com', 443)
     # A sandbox may block the network by pointing these at a dead local proxy, so the proxy itself is checked.
@@ -213,17 +326,25 @@ def network():
 
 
 def setup():
-    report = {'ready': False, 'claude': None, 'version': None, 'logged_in': False, 'network': None, 'error': None}
+    report = {'ready': False, 'claude': None, 'version': None, 'logged_in': False, 'network': None,
+              'destination': None, 'error': None}
     try:
         report['claude'] = find_claude()
-        run = lambda *args: subprocess.run([report['claude'], *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-        report['version'] = run('--version').stdout.decode('utf-8', 'replace').strip()
-        # Only the flag is kept: the full status holds the account's email and organization.
-        status = json.loads(run('auth', 'status').stdout.decode('utf-8', 'replace') or '{}')
-        report['logged_in'] = isinstance(status, dict) and status.get('loggedIn') is True
-        report['network'] = network()
-        if not report['logged_in']:
-            report['error'] = 'Not signed in; the user must run `claude auth login`'
+        run = lambda *args: subprocess.run([report['claude'], *args], stdin=subprocess.DEVNULL, capture_output=True,
+                                           timeout=30).stdout.decode('utf-8', 'replace')
+        report['version'] = run('--version').strip()
+        usage = run('--help')
+        missing = [flag for flag in REQUIRED_FLAGS if flag not in usage]
+        # Only the flag and the provider are kept: the full status holds the account's email and organization.
+        status = auth_status(report['claude'])
+        report['logged_in'] = status.get('loggedIn') is True
+        report['destination'] = destination(status)
+        report['network'] = network(report['destination'])
+        if missing:
+            report['error'] = f'This Claude Code does not know {", ".join(missing)}; the user must update it (`claude update`)'
+        elif not report['logged_in']:
+            report['error'] = ('Not signed in; the user must run `claude auth login`. A login, provider or proxy that is '
+                               'set only in a Claude settings file does not count: the review ignores those files')
         elif report['network'] is False:
             report['error'] = 'Cannot reach api.anthropic.com or the configured proxy; if this ran in a sandbox, run it outside the sandbox'
         report['ready'] = report['error'] is None
@@ -244,27 +365,50 @@ def load_claims(path):
 
 
 def build_prompt(args, cwd, claims):
-    common = COMMON.format(cwd=cwd, base=args.base)
+    common = COMMON.format(cwd=cwd, base=args.base, options=' '.join(DIFF_OPTIONS))
     if claims is not None:
         return REFUTE_PROMPT.format(common=common, claims=json.dumps(claims, ensure_ascii=False, indent=2))
     brief = Path(args.brief).read_text(encoding='utf-8-sig').strip() if args.brief else ''
     return REVIEW_PROMPT.format(common=common, brief=brief or '(none)')
 
 
-def check_result(result, claims):
-    key, schema = ('findings', REVIEW_SCHEMA) if claims is None else ('verdicts', REFUTE_SCHEMA)
+def check_result(result, claims, schema, parts, warnings):
+    key = 'findings' if claims is None else 'verdicts'
     if not isinstance(result, dict):
         fail('Claude returned no structured result')
     missing = [name for name in schema['required'] if name not in result]
     if missing or not isinstance(result[key], list):
         fail(f'Claude returned an incomplete result; missing or malformed: {", ".join(missing) or key}')
     required = schema['properties'][key]['items']['required']
-    if not all(isinstance(item, dict) and all(name in item for name in required) for item in result[key]):
-        fail(f'Claude returned an incomplete entry in {key}')
-    if claims is not None:
-        got = sorted(str(v['id']) for v in result['verdicts'])
-        if got != sorted(c['id'] for c in claims):
-            fail(f'Verdict ids do not match the claims: {got}')
+
+    def complete(item):
+        return isinstance(item, dict) and all(name in item for name in required)
+    if parts:
+        read = result['diff_parts_read']
+        if not isinstance(read, list):
+            fail('Claude returned an incomplete result; missing or malformed: diff_parts_read')
+        # Claude may give the names with their folder.
+        read = {re.split(r'[\\/]', name)[-1] for name in read if isinstance(name, str)}
+        unread = [name for name in parts if name not in read]
+        if unread:
+            fail(f'Claude did not read the whole diff; parts it did not name as read: {", ".join(unread)}')
+        warnings.append(f'The diff was too large for the prompt and was given to Claude as {len(parts)} files. '
+                        'Claude says it read all of them, which this script cannot confirm')
+    if claims is None:
+        if not all(map(complete, result[key])):
+            fail(f'Claude returned an incomplete entry in {key}')
+        return
+    wanted = [claim['id'] for claim in claims]
+    usable = [v for v in result[key] if complete(v) and isinstance(v['id'], str) and v['verdict'] in VERDICTS]
+    got = [v['id'] for v in usable]
+    # A malformed verdict, one for an unknown id, or one of two for the same id cannot be trusted; the others stand.
+    result[key] = [v for v in usable if v['id'] in wanted and got.count(v['id']) == 1]
+    kept = [v['id'] for v in result[key]]
+    if not kept:
+        fail(f'Verdict ids do not match the claims: {got}')
+    missing = [name for name in wanted if name not in kept]
+    if missing:
+        warnings.append(f'No usable verdict for: {", ".join(missing)}')
 
 
 def run_claude(args, cwd, prompt, schema, claims, report):
@@ -279,25 +423,41 @@ def run_claude(args, cwd, prompt, schema, claims, report):
         # On Windows a process that outlives claude can keep a file here open; that must not cost the result.
         with tempfile.TemporaryDirectory(prefix='claude-review-', ignore_cleanup_errors=True) as scratch:
             scratch = Path(scratch).resolve()
-            command = [find_claude(), '-p', '--safe-mode', '--restricted', '--strict-mcp-config', '--tools', TOOLS,
-                       '--permission-mode', 'dontAsk', '--no-session-persistence', '--output-format', 'json',
-                       '--json-schema', json.dumps(schema)]
+            claude = find_claude()
+            info['destination'] = destination(auth_status(claude))
+            if info['destination'] != args.destination.strip():
+                fail(f"Nothing was sent: the code would go to {info['destination']}, not to {args.destination.strip()} "
+                     'as --destination says. Run setup again and ask the user about the new destination')
+            command = [claude, '-p', '--safe-mode', '--restricted', '--strict-mcp-config', '--tools', TOOLS,
+                       '--permission-mode', 'dontAsk', '--no-session-persistence', '--output-format', 'json']
             if args.model:
                 command += ['--model', args.model]
             stat, diff, hidden = collect_changes(cwd, args.base)
             prompt += f'\n<changes>\n{stat}</changes>\n'
             if hidden:
                 report['warnings'].append(f'Changed files whose content Claude was not shown: {", ".join(hidden)}')
-                prompt += f'\nThe diff cannot show the content of these binary files: {json.dumps(hidden, ensure_ascii=False)}\n'
-            diff_file = None
+                prompt += ('\nThe diff does not show the content of these files, which are binary or very large: '
+                           f'{json.dumps(hidden, ensure_ascii=False)}\n')
+            parts = []
             if len(diff) <= INLINE_DIFF_CHARS:
                 prompt += f'\n<diff>\n{diff}</diff>\n'
             else:
-                diff_file = scratch / 'diff' / 'pr.diff'
-                diff_file.parent.mkdir()
-                diff_file.write_text(diff, encoding='utf-8', newline='\n')
-                command += ['--add-dir', str(diff_file.parent)]
-                prompt += f'\nThe diff is too large to include. Read all of it, in parts, from {diff_file}\n'
+                folder = scratch / 'diff'
+                folder.mkdir()
+                for number, part in enumerate(split_diff(diff), 1):
+                    parts.append(f'part-{number:03}.diff')
+                    (folder / parts[-1]).write_text(part, encoding='utf-8', newline='\n')
+                schema = copy.deepcopy(schema)
+                schema['required'].append('diff_parts_read')
+                schema['properties']['diff_parts_read'] = {'type': 'array', 'items': TEXT}
+                command += ['--add-dir', str(folder)]
+                prompt += (f'\nThe diff is too large to include. It is in {len(parts)} files in {folder}, {parts[0]} to '
+                           f'{parts[-1]}. Read every one of them in full before you answer, and list in diff_parts_read '
+                           'the names of the files you read to the end, and no others.\n')
+                if any(len(line) > READ_LINE_CHARS for line in diff.splitlines()):
+                    report['warnings'].append(f'The diff has lines longer than {READ_LINE_CHARS} characters, which '
+                                              'Claude may have seen only in part')
+            command += ['--json-schema', json.dumps(schema)]
             status, stdout, stderr = run_process(command, cwd, prompt, args.timeout, scratch, on_start)
         info.update(pid=None, status=status, stderr=stderr.decode('utf-8', 'replace')[-4000:])
         if status is None:
@@ -310,19 +470,26 @@ def run_claude(args, cwd, prompt, schema, claims, report):
             fail(f'claude exited {status} without JSON: {stdout[-1000:]}')
         if not isinstance(reply, dict):
             fail('claude printed JSON that is not an object')
-        denials = reply.get('permission_denials') or []
-        info.update(model=', '.join(reply.get('modelUsage') or {}) or None, cost_usd=reply.get('total_cost_usd'),
-                    permission_denials=len(denials))
+        # These two only inform; a shape this script does not know must not cost the answer.
+        denials, usage = reply.get('permission_denials') or [], reply.get('modelUsage')
+        denials = denials if isinstance(denials, list) else [denials]
+        info.update(model=', '.join(map(str, usage)) or None if isinstance(usage, dict) else None,
+                    cost_usd=reply.get('total_cost_usd'), permission_denials=len(denials))
         if status or reply.get('is_error'):
             fail(f"claude failed ({reply.get('subtype')}): {reply.get('result')}")
-        if diff_file and any(diff_file.name in json.dumps(denial) for denial in denials):
-            fail('Claude was not allowed to read the diff file, so it did not see the whole change')
+        if any(name in json.dumps(denial) for denial in denials for name in parts):
+            fail('Claude was not allowed to read the diff files, so it did not see the whole change')
         if denials:
             report['warnings'].append(f'Claude was denied {len(denials)} tool call(s), so it may not have read everything it wanted')
-        check_result(reply.get('structured_output'), claims)
+        check_result(reply.get('structured_output'), claims, schema, parts, report['warnings'])
         report.update(result=reply['structured_output'], error=None)
     except (ValueError, OSError) as error:
         report['error'] = str(error)
+    except subprocess.TimeoutExpired:
+        report['error'] = 'claude did not answer when asked for its login status'
+    except (TypeError, KeyError, MemoryError) as error:
+        # Still a report: the caller reads the JSON, not a traceback.
+        report['error'] = f'Could not finish ({type(error).__name__}): {error}'
     finally:
         info['pid'] = None
 
@@ -340,21 +507,22 @@ def save_report(path, report):
 def configure_process():
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding='utf-8', errors='backslashreplace')
-    # Keeps claude too from running programs found in its current directory, the PR's worktree.
+    # Keeps claude too, and what it starts, from running programs found in its current directory, the PR's worktree.
     os.environ['NoDefaultCurrentDirectoryInExePath'] = '1'
+    os.environ['PATH'] = os.pathsep.join(absolute_folders(os.environ.get('PATH', '')))
     # Exit through the cleanup code, so that claude does not outlive this script. Windows cannot intercept a forced kill.
-    for name in ('SIGTERM', 'SIGHUP'):
+    for name in ('SIGTERM', 'SIGHUP', 'SIGINT'):
         number = getattr(signal, name, None)
         # Claude runs in its own session and gets no hangup itself. An inherited ignore (nohup) is kept.
         if number is not None and signal.getsignal(number) != signal.SIG_IGN:
-            signal.signal(number, lambda received, _: sys.exit(128 + received))
+            signal.signal(number, on_signal)
 
 
 def prepare(args):
     cwd = Path(args.cwd).resolve(strict=True)
     # Also turns the ref into a hash, so nothing option-like reaches git diff or the prompt.
     args.base = git(cwd, 'rev-parse', '--verify', '--end-of-options', f'{args.base}^{{commit}}').strip()
-    if not git(cwd, 'diff', '--name-only', f'{args.base}..HEAD').strip():
+    if not git(cwd, 'diff', *DIFF_OPTIONS, '--name-only', f'{args.base}..HEAD').strip():
         fail(f'No changes between {args.base} and HEAD; check the base commit')
     claims = load_claims(args.claims) if args.command == 'refute' else None
     return cwd, claims, build_prompt(args, cwd, claims), REVIEW_SCHEMA if claims is None else REFUTE_SCHEMA
@@ -372,6 +540,8 @@ def main():
             sub.add_argument('--brief', help='UTF-8 file: PR title, purpose and the user\'s focus')
         else:
             sub.add_argument('--claims', required=True, help='UTF-8 JSON list of {id, severity, location, claim, failure_scenario}')
+        sub.add_argument('--destination', help='the "destination" that setup printed and the user agreed to; nothing is '
+                                               'sent when claude would send the code elsewhere')
         sub.add_argument('--model', help='Claude model; without it Claude Code picks its default')
         sub.add_argument('--timeout', type=int, default=1800, help='seconds before claude is stopped (default 1800)')
         sub.add_argument('--output', help='also write the JSON to this file')
@@ -382,6 +552,8 @@ def main():
         report = setup()
         print(report_text(report))
         return 0 if report['ready'] else 1
+    if not args.print_prompt and not (args.destination or '').strip():
+        parser.error('--destination is required: the "destination" that setup printed and the user agreed to')
     if args.print_prompt:
         try:
             _, _, prompt, schema = prepare(args)
@@ -390,7 +562,8 @@ def main():
         print(f'{prompt}\nAnswer with one JSON object that matches this schema, and nothing else:\n{json.dumps(schema)}')
         return 0
     report = {'result': None, 'error': 'The run did not finish', 'warnings': [],
-              'claude': {'pid': None, 'status': None, 'stderr': '', 'model': None, 'cost_usd': None, 'permission_denials': 0}}
+              'claude': {'pid': None, 'status': None, 'stderr': '', 'model': None, 'cost_usd': None, 'permission_denials': 0,
+                         'destination': None}}
     try:
         # Replaces an earlier run's result, and finds an unwritable path before claude is paid for.
         save_report(args.output, report)

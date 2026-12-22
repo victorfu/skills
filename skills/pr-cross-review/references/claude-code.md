@@ -15,9 +15,14 @@ If Codex is not ready, point the user to `/codex:setup`.
 
 Also confirm that `pr-review-toolkit:review-pr` is among the skills you can call. If it is not, stop before anything is sent to Codex and ask the user to install the `pr-review-toolkit` plugin.
 
+Codex runs inside the worktree here, so two things in it can run programs on the user's machine before the review starts. Check both before starting Codex, and again before the Refute run:
+
+- A `.codex/` directory in the worktree. Codex trusts a worktree of a project it trusts, loads its `.codex/config.toml` and starts the MCP servers named there. If the directory exists, stop: tell the user what it would start and whether the PR changed it, and go on only if they agree.
+- `git -C "<worktree>" config --get-regexp "^diff\..*\.textconv$"`. The plugin's own diff runs these converters, and the PR's `.gitattributes` chooses the files they run on. If one names a program inside the repository or by a relative path, stop and ask in the same way.
+
 ## Review
 
-Write `<scratchpad>/brief.md` with the Write tool: a first line `PR title: <title>`, the PR's purpose in a few lines, and the user's focus text. Start Codex first, so both run at the same time.
+Write `<scratchpad>/brief.md` with the Write tool: a first line `PR title: <title>`, the PR's purpose in a few lines, and the user's focus text. Add the diff command from section 1 of the skill, saying that any diff Codex runs itself must keep its options, and name every submodule the PR changes: the plugin's own diff leaves those out when the PR's `.gitmodules` says to ignore them. Start Codex first, so both run at the same time.
 
 **Codex**: Bash with `run_in_background: true`. Pass the brief exactly like this: the shell does not evaluate what `$(cat ...)` returns, and after `--` the script does not read it as options.
 
@@ -30,7 +35,7 @@ Findings are in `.result.findings`. If the command exits non-zero, `.result` is 
 **Claude**: Skill tool, `pr-review-toolkit:review-pr`, args `code tests errors types comments parallel`. Leave out `simplify`: that agent edits code. The command looks at the current directory's `git diff` by default, which is the wrong code here, so every agent prompt must include:
 
 - the worktree's absolute path, and that all files are read from there
-- the exact diff command: `git -C "<worktree>" diff <BASE_SHA>..HEAD`
+- the diff command from section 1 of the skill, with all its options
 - the PR title, its purpose and the user's focus text
 - read-only: no edits, no commits, no GitHub comments, and no running the PR's code
 - for each finding: severity, `file:line`, the failure scenario, and the evidence
@@ -39,7 +44,7 @@ Skip the aspects the diff does not touch.
 
 ## Refute
 
-- **Claude's findings → Codex.** Write the refutation brief to a file and run it in the background (without `--write`, the task is read-only). Ask for one line per claim id. The answer is in `.rawOutput`. If the command exits non-zero, `.status` is not 0 or `.rawOutput` is empty, the run failed, even if there is some text; the JSON does not say why.
+- **Claude's findings → Codex.** Write the refutation brief, with the diff command from section 1 of the skill, to a file and run it in the background (without `--write`, the task is read-only). Ask for one line per claim id. The answer is in `.rawOutput`. If the command exits non-zero, `.status` is not 0 or `.rawOutput` is empty, the run failed, even if there is some text; the JSON does not say why.
 
   ```bash
   node "<companion>" task --fresh --json --cwd "<worktree>" --prompt-file "<scratchpad>/codex-refute.md" > "<scratchpad>/codex-refute.json"

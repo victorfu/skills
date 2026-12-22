@@ -51,7 +51,8 @@ class ClaudeReviewTests(unittest.TestCase):
         # GIT_DIR (set inside git hooks) would send these commits to the developer's repository, and their git
         # settings must not change the results either.
         (cls.dir / 'gitconfig').write_bytes(b'')
-        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        # A gateway address of the developer's would change every destination.
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('GIT_', 'ANTHROPIC_'))}
         env.update(GIT_CONFIG_GLOBAL=str(cls.dir / 'gitconfig'), GIT_CONFIG_NOSYSTEM='1')
         environ = patch.dict(os.environ, env, clear=True)
         environ.start()
@@ -80,7 +81,7 @@ class ClaudeReviewTests(unittest.TestCase):
         path.write_text(text, encoding='utf-8')
         return str(path)
 
-    def run_script(self, *args, answer=None):
+    def run_script(self, *args, answer=None, provider='firstParty'):
         """Run main(); return its exit code, stdout (or stderr when empty) and the claude calls."""
         calls = []
 
@@ -88,8 +89,11 @@ class ClaudeReviewTests(unittest.TestCase):
             calls.append({'command': command, 'cwd': cwd, 'prompt': prompt, 'timeout': timeout})
             on_start(4321)
             return answer(command) if callable(answer) else answer
+        if '--destination' not in args and '--print-prompt' not in args:
+            args += ('--destination', 'Anthropic')
         with patch.object(sys, 'argv', ['claude_review.py', *args]), \
                 patch.object(claude_review, 'find_claude', return_value='claude'), \
+                patch.object(claude_review, 'auth_status', return_value={'loggedIn': True, 'apiProvider': provider}), \
                 patch.object(claude_review, 'run_process', side_effect=fake_process), \
                 patch.object(claude_review, 'configure_process'), \
                 redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
@@ -110,7 +114,7 @@ class ClaudeReviewTests(unittest.TestCase):
         # The whole list, so that neither a lost restriction nor an added permission goes unnoticed.
         return ['claude', '-p', '--safe-mode', '--restricted', '--strict-mcp-config', '--tools', 'Read,Grep,Glob',
                 '--permission-mode', 'dontAsk', '--no-session-persistence', '--output-format', 'json',
-                '--json-schema', json.dumps(schema), *extra]
+                *extra, '--json-schema', json.dumps(schema)]
 
     def test_review_is_read_only_and_carries_brief_and_diff(self):
         output = self.dir / 'out.json'
@@ -129,27 +133,129 @@ class ClaudeReviewTests(unittest.TestCase):
         self.assertEqual(calls[0]['command'], self.expected_command(claude_review.REVIEW_SCHEMA, '--model', 'm'))
         self.assertEqual(calls[0]['timeout'], 7)
 
-    def test_large_diff_goes_to_a_readable_file(self):
+    def test_large_diff_goes_to_readable_files_that_must_all_be_read(self):
         seen = {}
 
         def answer(command):
-            path = Path(command[command.index('--add-dir') + 1]) / 'pr.diff'
-            seen['path'], seen['diff'] = path, path.read_text(encoding='utf-8')
-            seen['folder'] = sorted(entry.name for entry in path.parent.iterdir())
-            return reply(REVIEW)
-        with patch.object(claude_review, 'INLINE_DIFF_CHARS', 10):
-            code, _, calls = self.review(answer=answer)
+            folder = Path(command[command.index('--add-dir') + 1])
+            seen['folder'], seen['names'] = folder, sorted(entry.name for entry in folder.iterdir())
+            seen['diff'] = ''.join((folder / name).read_text(encoding='utf-8') for name in seen['names'])
+            seen['schema'] = json.loads(command[command.index('--json-schema') + 1])
+            # Claude may name them with or without the folder.
+            return reply({**REVIEW, 'diff_parts_read': [seen['names'][0], *(str(folder / name) for name in seen['names'][1:])]})
+        with patch.object(claude_review, 'INLINE_DIFF_CHARS', 10), patch.object(claude_review, 'PART_CHARS', 60):
+            code, text, calls = self.review(answer=answer)
             self.assertEqual(code, 0)
+            self.assertGreater(len(seen['names']), 1)
+            self.assertEqual(seen['names'][0], 'part-001.diff')
             self.assertIn('+新的 line', seen['diff'])
-            self.assertEqual(seen['folder'], ['pr.diff'])
-            self.assertIn(str(seen['path']), calls[0]['prompt'])
+            self.assertIn('diff_parts_read', seen['schema']['required'])
+            self.assertNotIn('diff_parts_read', claude_review.REVIEW_SCHEMA['required'])
+            for expected in (str(seen['folder']), seen['names'][-1]):
+                self.assertIn(expected, calls[0]['prompt'])
             self.assertNotIn('+新的 line', calls[0]['prompt'])
-            self.assertFalse(seen['path'].exists())
-            # Without the diff an empty findings list means nothing.
-            denied = [{'tool_name': 'Read', 'tool_input': {'file_path': str(seen['path'])}}]
-            code, text, _ = self.review(answer=reply(REVIEW, permission_denials=denied))
+            self.assertFalse(seen['folder'].exists())
+            # The script cannot see what Claude read, so the report says so.
+            self.assertIn('cannot confirm', json.loads(text)['warnings'][0])
+            # Without the whole diff an empty findings list means nothing.
+            denied = [{'tool_name': 'Read', 'tool_input': {'file_path': str(seen['folder'] / seen['names'][0])}}]
+            failures = {
+                'denied': (reply({**REVIEW, 'diff_parts_read': seen['names']}, permission_denials=denied), 'not allowed'),
+                'a part skipped': (reply({**REVIEW, 'diff_parts_read': seen['names'][:-1]}), seen['names'][-1]),
+                'nothing reported': (reply(REVIEW), 'diff_parts_read'),
+                'not a list': (reply({**REVIEW, 'diff_parts_read': {name: False for name in seen['names']}}), 'diff_parts_read'),
+                'timeout': ((None, b'', b''), 'no answer'),
+            }
+            for name, (given, message) in failures.items():
+                with self.subTest(name):
+                    code, text, _ = self.review(answer=given)
+                    self.assertEqual((code, json.loads(text)['result']), (1, None))
+                    self.assertIn(message, json.loads(text)['error'])
+                    # A failed run must not say that Claude read everything.
+                    self.assertEqual(json.loads(text)['warnings'], [])
+
+    def test_diff_parts_end_at_line_ends_and_lose_nothing(self):
+        diff = ''.join(f'+line {number}\n' for number in range(50)) + '+' + 'x' * 500 + '\n+last'
+        with patch.object(claude_review, 'PART_CHARS', 100), patch.object(claude_review, 'PART_LINES', 7):
+            parts = claude_review.split_diff(diff)
+        self.assertEqual(''.join(parts), diff)
+        self.assertTrue(all(part.endswith('\n') for part in parts[:-1]))
+        self.assertTrue(all(len(part) <= 100 or part.count('\n') == 1 for part in parts))
+        self.assertTrue(all(part.count('\n') <= 7 for part in parts))
+
+    def test_long_lines_in_a_large_diff_are_reported(self):
+        self.addCleanup(self.git, 'reset', '-q', '--hard', self.head)
+        self.commit('wide.txt', 'y' * 300 + '\n')
+        with patch.object(claude_review, 'INLINE_DIFF_CHARS', 10), patch.object(claude_review, 'READ_LINE_CHARS', 200):
+            _, text, _ = self.review(answer=lambda command: reply({**REVIEW, 'diff_parts_read': sorted(
+                entry.name for entry in Path(command[command.index('--add-dir') + 1]).iterdir())}))
+        self.assertIn('longer than 200', json.loads(text)['warnings'][0])
+
+    def test_submodule_changes_the_pr_tells_git_to_ignore_are_shown(self):
+        self.addCleanup(self.git, 'reset', '-q', '--hard', self.head)
+        (self.repo / '.gitmodules').write_text('[submodule "dep"]\n\tpath = dep\n\turl = https://example.com/dep.git\n\tignore = all\n')
+        self.git('add', '.gitmodules')
+        self.git('update-index', '--add', '--cacheinfo', f'160000,{"1" * 40},dep')
+        self.git('commit', '-qm', 'modules')
+        base = self.git('rev-parse', 'HEAD')
+        self.git('update-index', '--cacheinfo', f'160000,{"2" * 40},dep')
+        self.git('commit', '-qm', 'dep')
+        code, _, calls = self.run_script('review', '--cwd', str(self.repo), '--base', base, answer=reply(REVIEW))
+        self.assertEqual(code, 0)
+        for expected in ('dep | 2 +-', f'+Subproject commit {"2" * 40}', '--ignore-submodules=none'):
+            self.assertIn(expected, calls[0]['prompt'])
+
+    def test_large_files_are_left_out_of_the_diff_whatever_the_pr_calls_them(self):
+        self.addCleanup(self.git, 'reset', '-q', '--hard', self.head)
+        self.commit('gone.txt', 'GONETEXT\n' * 20)
+        base = self.git('rev-parse', 'HEAD')
+        (self.repo / 'gone.txt').unlink()
+        (self.repo / 'sub').mkdir()
+        (self.repo / 'sub' / 'forced [text].bin').write_bytes(b'\x00' + b'FORCED' * 20)
+        (self.repo / 'big.txt').write_bytes(b'BIGTEXT\n' * 20)
+        (self.repo / 'plain.dat').write_bytes(b'\x00' + b'PLAIN' * 20)
+        (self.repo / 'small.txt').write_bytes(b'SMALLTEXT\n')
+        self.commit('.gitattributes', '*.bin diff\n')
+        with patch.object(claude_review, 'LARGE_FILE_BYTES', 50), patch.object(claude_review, 'git', wraps=claude_review.git) as git:
+            _, text, calls = self.run_script('review', '--cwd', str(self.repo), '--base', base, answer=reply(REVIEW))
+        warning = json.loads(text)['warnings'][0]
+        for name in ('sub/forced [text].bin', 'big.txt', 'plain.dat', 'gone.txt'):
+            self.assertIn(name, warning)
+        self.assertNotIn('small.txt', warning)
+        self.assertIn('+SMALLTEXT', calls[0]['prompt'])
+        for content in ('FORCEDFORCED', '+BIGTEXT', '-GONETEXT'):
+            self.assertNotIn(content, calls[0]['prompt'])
+        self.assertFalse([call for call in git.call_args_list if '--text' in call.args])
+
+    def test_diff_programs_from_the_git_configuration_are_not_run(self):
+        self.addCleanup(self.git, 'reset', '-q', '--hard', self.head)
+        marker, tool = self.dir / 'ran.txt', self.dir / 'tool.py'
+        tool.write_text(f'import sys; open({str(marker)!r}, "a").write("x"); print("CONVERTED")\n', encoding='utf-8')
+        command = f'"{Path(sys.executable).as_posix()}" "{tool.as_posix()}"'
+        for name, key in (('conv', 'textconv'), ('ext', 'command')):
+            self.git('config', f'diff.{name}.{key}', command)
+            self.addCleanup(self.git, 'config', '--remove-section', f'diff.{name}')
+        (self.repo / 'b.md').write_text('markdown\n', encoding='utf-8')
+        self.commit('.gitattributes', '*.txt diff=conv\n*.md diff=ext\n')
+        # The configuration works: a plain diff does run the program.
+        self.git('diff', f'{self.base}..HEAD')
+        self.assertTrue(marker.exists())
+        marker.unlink()
+        _, _, calls = self.review(answer=reply(REVIEW))
+        self.assertFalse(marker.exists())
+        for expected in ('+新的 line', '+markdown'):
+            self.assertIn(expected, calls[0]['prompt'])
+        self.assertNotIn('CONVERTED', calls[0]['prompt'])
+
+    def test_unexpected_reply_shapes_still_give_a_report(self):
+        code, text, _ = self.review(answer=reply(REVIEW, modelUsage=[{'model': 'x'}], permission_denials=2))
+        report = json.loads(text)
+        self.assertEqual((code, report['result'], report['claude']['model']), (0, REVIEW, None))
+        self.assertIn('denied 1 tool call', report['warnings'][0])
+        with patch.object(claude_review, 'collect_changes', side_effect=MemoryError('too big')):
+            code, text, _ = self.review(answer=reply(REVIEW))
         self.assertEqual((code, json.loads(text)['result']), (1, None))
-        self.assertIn('diff file', json.loads(text)['error'])
+        self.assertIn('MemoryError', json.loads(text)['error'])
 
     def test_changes_marked_binary_by_the_pr_are_shown(self):
         self.addCleanup(self.git, 'reset', '-q', '--hard', self.head)
@@ -251,6 +357,36 @@ class ClaudeReviewTests(unittest.TestCase):
                 code, text, _ = self.refute(CLAIMS, answer=reply({'verdicts': verdicts}))
                 self.assertEqual((code, json.loads(text)['result']), (1, None))
 
+    def test_refute_keeps_the_usable_verdicts_and_names_the_rest(self):
+        claims = [{**CLAIMS[0], 'id': name} for name in ('A1', 'A2', 'A3')]
+        given = [verdict('A1'), verdict('A2'), verdict('A2'), verdict('B9')]
+        code, text, _ = self.refute(claims, answer=reply({'verdicts': given}))
+        report = json.loads(text)
+        self.assertEqual(code, 0)
+        self.assertEqual(report['result']['verdicts'], [verdict('A1')])
+        self.assertEqual(report['warnings'], ['No usable verdict for: A2, A3'])
+        # A malformed entry costs only its own claim.
+        given = [verdict('A1'), {'id': 'A2'}, None, {**verdict('A3'), 'verdict': None}]
+        code, text, _ = self.refute(claims, answer=reply({'verdicts': given}))
+        self.assertEqual((code, json.loads(text)['result']['verdicts']), (0, [verdict('A1')]))
+        self.assertEqual(json.loads(text)['warnings'], ['No usable verdict for: A2, A3'])
+
+    def test_nothing_is_sent_to_a_destination_the_user_did_not_agree_to(self):
+        for args in (('--destination', 'Anthropic'), ('--destination', 'provider bedrock through gateway.example')):
+            with self.subTest(args), patch.dict(os.environ, {'ANTHROPIC_BEDROCK_BASE_URL': 'https://other.example'}):
+                code, text, calls = self.review(*args, answer=reply(REVIEW), provider='bedrock')
+                report = json.loads(text)
+                self.assertEqual((code, calls, report['result']), (1, [], None))
+                self.assertIn('Nothing was sent', report['error'])
+                self.assertEqual(report['claude']['destination'], 'provider bedrock through other.example')
+        with patch.object(sys, 'argv', ['claude_review.py', 'review', '--cwd', str(self.repo), '--base', self.base]), \
+                patch.object(claude_review, 'run_process') as run, patch.object(claude_review, 'configure_process'), \
+                redirect_stderr(io.StringIO()) as err, \
+                self.assertRaises(SystemExit) as stopped:
+            claude_review.main()
+        self.assertEqual((stopped.exception.code, run.called), (2, False))
+        self.assertIn('--destination is required', err.getvalue())
+
     def test_bad_input_stops_before_claude(self):
         for claims in ([], [{'claim': 'no id'}], CLAIMS * 2, [{**CLAIMS[0], 'source': 'codex'}]):
             with self.subTest(claims):
@@ -269,9 +405,12 @@ class ClaudeReviewTests(unittest.TestCase):
         self.assertIn('Try to refute', text)
         self.assertIn('"introduced_by_pr"', text)
 
-    def setup_report(self, logged_in, network):
+    def setup_report(self, logged_in, network, usage=' '.join(claude_review.REQUIRED_FLAGS)):
         def fake_run(command, **kwargs):
-            body = '1.2.3' if '--version' in command else json.dumps({'loggedIn': logged_in, 'email': 'me@example.com'})
+            if command[1:] == ['--safe-mode', '--restricted', 'auth', 'status']:
+                body = json.dumps({'loggedIn': logged_in, 'email': 'me@example.com', 'apiProvider': 'firstParty'})
+            else:
+                body = {'--version': '1.2.3', '--help': usage}[command[1]]
             return subprocess.CompletedProcess(command, 0, body.encode(), b'')
         with patch.object(claude_review, 'find_claude', return_value='claude'), \
                 patch.object(claude_review, 'network', return_value=network), \
@@ -281,6 +420,11 @@ class ClaudeReviewTests(unittest.TestCase):
     def test_setup(self):
         self.assertTrue(self.setup_report(True, True)['ready'])
         self.assertTrue(self.setup_report(True, None)['ready'])
+        with patch.dict(os.environ, {'ANTHROPIC_BASE_URL': ''}):
+            self.assertEqual(self.setup_report(True, True)['destination'], 'Anthropic')
+        old = self.setup_report(True, True, usage='--safe-mode --json-schema')
+        self.assertFalse(old['ready'])
+        self.assertIn('--restricted, --strict-mcp-config', old['error'])
         self.assertIn('auth login', self.setup_report(False, True)['error'])
         blocked = self.setup_report(True, False)
         self.assertFalse(blocked['ready'])
@@ -293,28 +437,51 @@ class ClaudeReviewTests(unittest.TestCase):
         for env, target in cases:
             with self.subTest(env), patch.dict(claude_review.os.environ, env, clear=True), \
                     patch.object(claude_review.socket, 'create_connection', side_effect=OSError) as connect:
-                self.assertFalse(claude_review.network())
+                self.assertFalse(claude_review.network('Anthropic'))
                 self.assertEqual(connect.call_args.args[0], target)
-        with patch.dict(claude_review.os.environ, {'CLAUDE_CODE_USE_BEDROCK': '1'}, clear=True):
-            self.assertIsNone(claude_review.network())
+        self.assertIsNone(claude_review.network('provider bedrock'))
+
+    def test_destination_names_where_the_code_goes(self):
+        secret = 'https://user:secret@gateway.example:8443/v1?key=secret'
+        cases = [
+            ('firstParty', {}, 'Anthropic'),
+            # The provider is what claude itself reports, so a flag set to 0 does not count as set.
+            ('firstParty', {'CLAUDE_CODE_USE_BEDROCK': '0'}, 'Anthropic'),
+            ('anthropicAws', {}, 'provider anthropicAws'),
+            (None, {}, 'an unknown provider'),
+            ('firstParty', {'ANTHROPIC_BASE_URL': secret}, 'Anthropic through gateway.example'),
+            ('bedrock', {'ANTHROPIC_BEDROCK_BASE_URL': 'gateway.example/x'}, 'provider bedrock through gateway.example'),
+            ('firstParty', {'ANTHROPIC_BASE_URL': 'https://[::1'}, 'Anthropic through an unreadable ANTHROPIC_BASE_URL'),
+        ]
+        for provider, env, expected in cases:
+            with self.subTest(expected), patch.dict(claude_review.os.environ, env, clear=True):
+                self.assertEqual(claude_review.destination({'apiProvider': provider}), expected)
+        with patch.dict(claude_review.os.environ, {'ANTHROPIC_BASE_URL': 'gateway.example'}):
+            code, text, _ = self.review('--destination', 'Anthropic through gateway.example', answer=reply(REVIEW))
+        self.assertEqual((code, json.loads(text)['claude']['destination']), (0, 'Anthropic through gateway.example'))
 
     def test_network_succeeds_when_the_connection_does(self):
         with patch.dict(os.environ, {}, clear=True), patch.object(claude_review.socket, 'create_connection'):
-            self.assertIs(claude_review.network(), True)
+            self.assertIs(claude_review.network('Anthropic'), True)
 
     def test_setup_reports_a_missing_claude(self):
         with patch.object(sys, 'argv', ['claude_review.py', 'setup']), patch.object(claude_review, 'configure_process'), \
-                patch.object(claude_review, 'find_program', return_value=None), redirect_stdout(io.StringIO()) as out:
+                patch.object(claude_review, 'find_programs', return_value=iter([])), redirect_stdout(io.StringIO()) as out:
             self.assertEqual(claude_review.main(), 1)
         self.assertIn('not found on PATH', json.loads(out.getvalue())['error'])
 
     def test_batch_wrapper_resolves_to_the_native_program(self):
-        with patch.object(claude_review, 'find_program', return_value=str(self.dir / 'claude.CMD')):
+        wrapper, later = str(self.dir / 'claude.CMD'), str(self.dir / 'later' / 'claude.exe')
+        with patch.object(claude_review, 'find_programs', side_effect=lambda name: iter([wrapper])):
             with self.assertRaisesRegex(ValueError, 'batch wrapper'):
                 claude_review.find_claude()
-            native = self.dir / 'node_modules/@anthropic-ai/claude-code/bin/claude.exe'
-            native.parent.mkdir(parents=True)
-            native.touch()
+        # A wrapper with nothing behind it does not hide a usable program later on PATH.
+        with patch.object(claude_review, 'find_programs', side_effect=lambda name: iter([wrapper, later])):
+            self.assertEqual(claude_review.find_claude(), later)
+        native = self.dir / 'node_modules/@anthropic-ai/claude-code/bin/claude.exe'
+        native.parent.mkdir(parents=True)
+        native.touch()
+        with patch.object(claude_review, 'find_programs', side_effect=lambda name: iter([wrapper, later])):
             self.assertEqual(Path(claude_review.find_claude()), native)
 
     def test_programs_in_the_current_directory_are_not_used(self):
@@ -329,6 +496,32 @@ class ClaudeReviewTests(unittest.TestCase):
         with patch.dict(os.environ, {'PATH': os.pathsep.join(['.', str(self.dir / 'bin')])}):
             found = claude_review.find_program('claude')
         self.assertEqual(Path(found).parent, self.dir / 'bin')
+
+    def test_claude_gets_a_path_without_relative_folders(self):
+        path = os.pathsep.join(['.', 'node_modules/.bin', '', str(self.dir / 'bin'), f'"{self.dir}"'])
+        script = ('import os, sys; sys.path.insert(0, sys.argv[1]); import claude_review\n'
+                  'claude_review.configure_process(); print(os.environ["PATH"])')
+        result = subprocess.run([sys.executable, '-c', script, str(SCRIPT.parent)], capture_output=True, text=True,
+                                encoding='utf-8', env={**os.environ, 'PATH': path})
+        self.assertEqual(result.stdout.strip(), os.pathsep.join([str(self.dir / 'bin'), str(self.dir)]), result.stderr)
+
+    def test_a_signal_while_claude_starts_still_stops_it(self):
+        started, real = [], subprocess.Popen
+
+        def popen(*args, **kwargs):
+            started.append(real(*args, **kwargs))
+            if len(started) == 1:
+                # What the handler does when the signal lands before the new process is known.
+                claude_review.on_signal(signal.SIGTERM)
+            return started[-1]
+        folder = Path(tempfile.mkdtemp(dir=self.dir))
+        with patch.object(claude_review.subprocess, 'Popen', side_effect=popen), self.assertRaises(SystemExit) as stopped:
+            claude_review.run_process([sys.executable, '-c', 'import time; time.sleep(120)'], self.repo, '', 60, folder,
+                                      lambda pid: self.fail('went on after the signal'))
+        self.assertEqual(stopped.exception.code, 128 + signal.SIGTERM)
+        self.assertIsNotNone(started[0].poll())
+        with self.assertRaises(SystemExit):
+            claude_review.on_signal(signal.SIGTERM)
 
     def run_stand_in(self, code, timeout):
         """Run Python code in place of claude, through the real process handling."""
@@ -359,13 +552,16 @@ class ClaudeReviewTests(unittest.TestCase):
     def test_signals_stop_claude_too(self):
         folder, pid_file = self.dir / 'fakebin', self.dir / 'claude.pid'
         folder.mkdir()
-        (folder / 'claude').write_text(f'#!/bin/sh\necho $$ > "{pid_file}"\nexec sleep 120\n', encoding='utf-8')
+        (folder / 'claude').write_text(
+            '#!/bin/sh\ncase "$*" in *"auth status"*) echo \'{"loggedIn": true, "apiProvider": "firstParty"}\'; exit 0;; esac\n'
+            f'echo $$ > "{pid_file}"\nexec sleep 120\n', encoding='utf-8')
         (folder / 'claude').chmod(0o755)
         env = {**os.environ, 'PATH': f'{folder}{os.pathsep}{os.environ["PATH"]}'}
-        for name in ('SIGTERM', 'SIGHUP'):
+        for name in ('SIGTERM', 'SIGHUP', 'SIGINT'):
             with self.subTest(name):
                 pid_file.unlink(missing_ok=True)
-                script = subprocess.Popen([sys.executable, str(SCRIPT), 'review', '--cwd', str(self.repo), '--base', self.base],
+                script = subprocess.Popen([sys.executable, str(SCRIPT), 'review', '--cwd', str(self.repo), '--base', self.base,
+                                           '--destination', 'Anthropic'],
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
                 self.addCleanup(script.kill)
                 deadline = time.monotonic() + 30
