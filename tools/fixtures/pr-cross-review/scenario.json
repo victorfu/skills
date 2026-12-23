@@ -270,6 +270,7 @@
       "consistent": true,
       "problems": [],
       "incomplete_reviews": [],
+      "range_valid": true,
       "blocking": [
         "F-001",
         "F-002"

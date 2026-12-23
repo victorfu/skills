@@ -79,7 +79,7 @@ Every finding is tracked in `<scratchpad>/ledger.json` from here to the report, 
 }
 ```
 
-1. Give every finding a raw id before anything is merged or dropped: `C1`, `C2`, ... for Claude's and `X1`, ... for Codex's, in the order they came. `reviews` is `failed` for a side that did not finish. `introduced` is that reviewer's view (`yes` / `no` / `unclear`) of whether the PR introduced the problem. Use `medium` when a reviewer gave no confidence (`high`: it read every step from trigger to wrong result; `medium`: one step is inferred; `low`: plausible, not confirmed).
+1. Give every finding a raw id before anything is merged or dropped: `C1`, `C2`, ... for Claude's and `X1`, ... for Codex's, in the order they came. `reviews` is `failed` for a side that did not finish. `raw` and `issues` are always there: an empty list when there is nothing, never left out, because a ledger without them does not reconcile. `introduced` is that reviewer's view (`yes` / `no` / `unclear`) of whether the PR introduced the problem. Use `medium` when a reviewer gave no confidence (`high`: it read every step from trigger to wrong result; `medium`: one step is inferred; `low`: plausible, not confirmed).
 2. Every raw finding then gets either the `issue` it belongs to or the reason it was `excluded`. The only exclusion is a style preference with no project rule behind it.
 3. An issue (`F-001`, `F-002`, ...) is one root cause. Merge raw findings that share the root cause, whoever raised them; two different defects on the same line stay two issues. A wrong or missing location never drops a finding: find where it belongs.
 4. When both reviewers raised an issue, compare what they say. If they disagree on whether the code can be reached, on the result, on whether the PR introduced it, or on whether it is serious enough to block the merge, write each side's statement into `conflicts` and settle it yourself in section 4. If they are in fact describing different root causes, split the issue. This needs no further reviewer run.
@@ -125,7 +125,7 @@ python3 "<skill-dir>/scripts/review_ledger.py" verdicts --claims "<scratchpad>/c
 It keeps a verdict only when it is the one entry for a claim that was asked about, its `verdict`, `introduced_by_pr` and `severity` are valid, and its `evidence` gives a reason. `retry` lists the claims that got none: missing, answered twice, malformed or without evidence. Verdicts for ids that were not asked about are ignored and named in `warnings`.
 
 - Run the refuter once more with only the `retry` claims, then run the command again with both answers (`--answer first --answer second`). The good verdicts of the first answer stand; what is still missing is listed in `no_verdict`.
-- Exit status 1 means no verdict was usable. Treat it as a failed run: retry all its claims once, then count them as no verdict. An invalid answer is never "no problems found".
+- Exit status 1 means no verdict was usable. Treat it as a failed run: retry all its claims once, then count them as no verdict. The helper takes nothing from an answer file that reports a failed run (Codex's `.status` not 0, or an `error`), however complete the text in it looks. An invalid answer is never "no problems found".
 - Without Python (Claude Code only), apply the same rules by hand, and say in the report that the answers were not machine-checked.
 
 The helper checks the form of an answer. Whether the evidence supports the verdict is your call in section 4.
@@ -166,12 +166,14 @@ Then reconcile the ledger, with the head and merge base that were reviewed:
 python3 "<skill-dir>/scripts/review_ledger.py" check --ledger "<scratchpad>/ledger.json" --head <headRefOid> --base <BASE_SHA>
 ```
 
+If the reviewed range is no longer valid (the head changed, or the PR now holds commits that nobody reviewed), add `--range-invalid`: the helper then leaves out "ready to merge", so its answer and yours cannot differ.
+
 It checks that every raw finding is in one issue or excluded with a reason, that every issue has one refutation record and one final ruling, and that disagreements between the reviewers are recorded. If `consistent` is false, fix the ledger where the problem is a slip of yours and run it again. What cannot be fixed makes the review incomplete: name the affected ids in the report. Take the **Counts** line from `counts`, not from memory. Without Python (Claude Code only), make the same checks by hand and say so.
 
-**Verdict.** `allowed_verdicts` gives the choices the ledger supports; choose among them:
+**Verdict.** `allowed_verdicts` gives the choices the ledger supports; choose among them. You may always be stricter than the helper, never more lenient: if you know of a reason against "ready to merge" that it was not told, that reason wins.
 
 - **merge after fixes** or **needs a redesign** — at least one confirmed `must fix` problem that the PR introduced (`blocking`). This comes first; still list everything that is unsettled.
-- **needs clarification** — nothing confirmed blocks, but the review cannot say the PR is sound: a `must fix`-level issue is still `uncertain` (`unsettled`), a reviewer did not finish (`incomplete_reviews`), the ledger does not reconcile, or the reviewed range is no longer valid. Say what is missing and who can supply it. An unsettled issue of lower severity is reported but does not force this verdict.
+- **needs clarification** — nothing confirmed blocks, but the review cannot say the PR is sound: a `must fix`-level issue is still `uncertain` (`unsettled`), a reviewer did not finish (`incomplete_reviews`), the ledger does not reconcile, or the reviewed range is no longer valid (`range_valid` is false). Say what is missing and who can supply it. An unsettled issue of lower severity is reported but does not force this verdict.
 - **ready to merge** — none of the above.
 
 Write in the conversation, in the user's language, and translate the headings below to match. If the invocation is only a PR reference, use the language of the earlier conversation or the client's configured language. Leave out empty sections. Do not paste the ledger; offer its path if the user wants the detail.

@@ -4,6 +4,7 @@
   claims   --ledger L --for claude|codex --output F   write the blind claims that side must try to refute
   verdicts --claims F --answer A [--answer RETRY]     check a refuter's answer, and its one retry
   check    --ledger L --head SHA --base SHA           reconcile the ledger before the report
+           [--range-invalid]                          the PR no longer holds exactly what was reviewed
 
 The ledger is one JSON file in the run's scratchpad, written by the host and never reused
 for another run; SKILL.md section 3 gives its fields. A claim holds exactly id, severity,
@@ -95,11 +96,27 @@ def check_verdicts(ids, answers):
     return [kept[name] for name in ids if name in kept], [name for name in ids if name not in kept], warnings
 
 
+def run_failed(value):
+    """Does this report of a reviewer's run say that the run failed?
+
+    Codex's task report (the one with "rawOutput") must carry the exit status 0: a killed process has
+    none. Any other object fails on a "status" that is not 0 or on an "error".
+    """
+    status = value.get('status', None if 'rawOutput' in value else 0)
+    return type(status) is not int or status != 0 or value.get('error') not in (None, '', False)
+
+
 def verdict_entries(value):
-    """Find the verdicts list in an answer: bare, inside a reviewer's own JSON report, or inside its text."""
+    """Find the verdicts list in an answer: bare, inside a reviewer's own JSON report, or inside its text.
+
+    Nothing is taken from the report of a failed run, however well formed the text it left behind.
+    """
     if isinstance(value, dict):
         if isinstance(value.get('verdicts'), list):
+            # The refuter's own answer, not a report about a run: a "status" in it is the refuter's word.
             return value['verdicts']
+        if run_failed(value):
+            return None
         for name in ('result', 'structured_output', 'rawOutput'):
             found = verdict_entries(value.get(name))
             if found is not None:
@@ -124,27 +141,38 @@ def load(path, as_json=True):
         return fail(f'{path} is not JSON: {error}') if as_json else text
 
 
+def entries(ledger, name):
+    """The objects of the ledger's list name; a ledger without that list holds none."""
+    value = ledger.get(name)
+    return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
+
+
 def raised_by(ledger):
     """Map each issue id to the sides whose raw findings it holds."""
     sides = {}
-    for raw in ledger.get('raw') or []:
-        if isinstance(raw, dict) and isinstance(raw.get('issue'), str):
+    for raw in entries(ledger, 'raw'):
+        if isinstance(raw.get('issue'), str):
             sides.setdefault(raw['issue'], []).append(raw)
     return sides
 
 
 def blind_claims(ledger, side):
     """The claims that side did not raise itself, with the five fields and nothing else."""
-    if not isinstance(ledger, dict) or not isinstance(ledger.get('issues'), list):
-        fail('The ledger has no "issues" list')
+    # A ledger that lost its findings would otherwise read as "nothing to refute".
+    for name in ('raw', 'issues'):
+        if not isinstance(ledger, dict) or not isinstance(ledger.get(name), list):
+            fail(f'The ledger has no "{name}" list; write an empty list when there is none')
     raws = raised_by(ledger)
     claims = [{name: issue.get(name) for name in CLAIM_FIELDS} for issue in ledger['issues'] if isinstance(issue, dict)
               and raws.get(issue.get('id')) and all(raw.get('source') != side for raw in raws[issue['id']])]
     return check_claims(claims) if claims else []
 
 
-def reconcile(ledger, head, base):
-    """Return the problems, the counts and the issue ids that decide the verdict."""
+def reconcile(ledger, head, base, range_valid=True):
+    """Return the problems, the counts and the issue ids that decide the verdict.
+
+    range_valid is the host's finding, from section 5 of the skill, that the PR still holds what was reviewed.
+    """
     problems = []
     said = problems.append
     if not isinstance(ledger, dict):
@@ -159,12 +187,15 @@ def reconcile(ledger, head, base):
     for side in SIDES:
         if reviews.get(side) not in ('complete', 'failed'):
             said(f'"reviews.{side}" must be "complete" or "failed"')
-    raws = [raw for raw in ledger.get('raw') or [] if isinstance(raw, dict)]
-    issues = [issue for issue in ledger.get('issues') or [] if isinstance(issue, dict)]
-    if len(raws) != len(ledger.get('raw') or []) or len(issues) != len(ledger.get('issues') or []):
-        said('"raw" and "issues" must be lists of objects')
-    for label, entries in (('raw finding', raws), ('issue', issues)):
-        names = [entry.get('id') for entry in entries]
+    raws, issues = entries(ledger, 'raw'), entries(ledger, 'issues')
+    for name, found in (('raw', raws), ('issues', issues)):
+        # Only a list that is there and empty says "none": a missing one is a ledger that lost its findings.
+        if not isinstance(ledger.get(name), list):
+            said(f'"{name}" must be a list; write an empty list when there is none')
+        elif len(found) != len(ledger[name]):
+            said(f'"{name}" must be a list of objects')
+    for label, found in (('raw finding', raws), ('issue', issues)):
+        names = [entry.get('id') for entry in found]
         for name in sorted({str(name) for name in names if names.count(name) > 1 or not isinstance(name, str)}):
             said(f'The {label} id {name} is missing, not text, or used twice')
     known = {issue.get('id') for issue in issues}
@@ -240,12 +271,12 @@ def reconcile(ledger, head, base):
         no_verdict=count(lambda _, refutation: refutation.get('status') == 'no verdict'))
     if blocking:
         allowed = ['merge after fixes', 'needs a redesign']
-    elif problems or incomplete or unsettled:
+    elif problems or incomplete or unsettled or not range_valid:
         allowed = ['needs clarification']
     else:
         allowed = ['ready to merge'] if not counts['confirmed'] else ['ready to merge', 'merge after fixes']
     return {'consistent': not problems, 'problems': problems, 'counts': counts, 'incomplete_reviews': incomplete,
-            'blocking': blocking, 'unsettled': unsettled, 'allowed_verdicts': allowed}
+            'range_valid': range_valid, 'blocking': blocking, 'unsettled': unsettled, 'allowed_verdicts': allowed}
 
 
 def main():
@@ -262,6 +293,8 @@ def main():
     sub.add_argument('--ledger', required=True)
     sub.add_argument('--head', required=True, help='the commit that was reviewed')
     sub.add_argument('--base', required=True, help='the merge base it was reviewed against')
+    sub.add_argument('--range-invalid', action='store_true',
+                     help='the head moved, or the PR now holds commits nobody reviewed: rules out "ready to merge"')
     args = parser.parse_args()
     try:
         if args.command == 'claims':
@@ -273,15 +306,20 @@ def main():
             if len(args.answer) > 2:
                 fail('Give at most two answers: the first and its one retry')
             ids = [claim['id'] for claim in check_claims(load(args.claims))]
-            answers = [verdict_entries(load(path, as_json=False)) for path in args.answer]
+            loaded = [load(path, as_json=False) for path in args.answer]
+            answers = [verdict_entries(answer) for answer in loaded]
             verdicts, missing, warnings = check_verdicts(ids, answers)
-            warnings += [f'Answer {number} holds no list of verdicts' for number, found in enumerate(answers, 1) if found is None]
+            for number, (answer, found) in enumerate(zip(loaded, answers), 1):
+                if found is None and isinstance(answer, dict) and run_failed(answer):
+                    warnings.append(f'Answer {number} comes from a run that failed, so nothing in it is used')
+                elif found is None:
+                    warnings.append(f'Answer {number} holds no list of verdicts')
             retried = len(args.answer) == 2
             report = {'verdicts': verdicts, 'retry': [] if retried else missing, 'no_verdict': missing if retried else [],
                       'warnings': warnings}
             code = 0 if verdicts else 1
         else:
-            report = reconcile(load(args.ledger), args.head, args.base)
+            report = reconcile(load(args.ledger), args.head, args.base, not args.range_invalid)
             code = 0 if report['consistent'] else 1
     except ValueError as error:
         print(f'FAIL: {error}', file=sys.stderr)

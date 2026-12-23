@@ -135,11 +135,37 @@ class ReviewLedgerTests(unittest.TestCase):
             with self.subTest(answer):
                 self.assertEqual(self.verdicts(claims('F-001'), answer)[1]['verdicts'], [verdict('F-001')])
         # An answer that cannot be read is a failed run, never "nothing to report".
-        for answer in ('No problems found.', {'result': None, 'error': 'timed out'}, {'status': 1, 'rawOutput': ''}, '[]'):
+        for answer in ('No problems found.', {'result': None}, {'status': 0, 'rawOutput': ''}, '[]'):
             with self.subTest(answer):
                 code, report = self.verdicts(claims('F-001'), answer)
                 self.assertEqual((code, report['verdicts'], report['retry']), (1, [], ['F-001']))
                 self.assertIn('holds no list of verdicts', report['warnings'][-1])
+
+    def test_a_failed_run_gives_no_verdict_whatever_it_left_behind(self):
+        body = {'verdicts': [verdict('F-001', verdict='CONFIRMED')]}
+        text = json.dumps(body)
+        # Codex's task report: only the exit status 0 is a finished run; a killed process has none.
+        failures = [{'status': status, 'threadId': 't', 'rawOutput': text} for status in (1, 130, None, '0', False)]
+        failures += [{'threadId': 't', 'rawOutput': text}, {'result': body, 'error': 'timed out'}, {'status': 1, 'rawOutput': ''}]
+        for answer in failures:
+            with self.subTest(answer):
+                code, report = self.verdicts(claims('F-001'), answer)
+                self.assertEqual((code, report['verdicts'], report['retry']), (1, [], ['F-001']))
+                self.assertIn('comes from a run that failed', report['warnings'][-1])
+        code, report = self.verdicts(claims('F-001'), {'result': {'status': 1, 'rawOutput': text}})
+        self.assertEqual((code, report['verdicts']), (1, []))
+        # A "status" the refuter wrote into its own answer says nothing about the run.
+        own = {'status': 0, 'rawOutput': json.dumps({'status': 'done', **body})}
+        self.assertEqual(self.verdicts(claims('F-001'), own)[1]['verdicts'], body['verdicts'])
+        # The failed first run does not stand in the way of the retry's answer.
+        good = {'status': 0, 'threadId': 't', 'rawOutput': json.dumps({'verdicts': [verdict('F-001')]})}
+        code, report = self.verdicts(claims('F-001'), failures[0], good)
+        self.assertEqual((code, report['verdicts'], report['no_verdict']), (0, [verdict('F-001')], []))
+        self.assertEqual(len(report['warnings']), 1)
+        # A failed retry cannot add a verdict either.
+        code, report = self.verdicts(claims('F-001', 'F-002'), {'verdicts': [verdict('F-001')]},
+                                     {'status': 1, 'rawOutput': json.dumps({'verdicts': [verdict('F-002')]})})
+        self.assertEqual((code, report['verdicts'], report['no_verdict']), (0, [verdict('F-001')], ['F-002']))
 
     def test_every_raw_finding_is_accounted_for_once(self):
         style = raw('X2', 'codex', excluded='style preference, no project rule behind it')
@@ -222,6 +248,50 @@ class ReviewLedgerTests(unittest.TestCase):
                 self.assertIn('belongs to another run', report['problems'][0])
         self.assertEqual(self.check('not json')[0], 2)
         self.assertEqual(self.check([])[0], 2)
+
+    def test_a_ledger_with_a_part_missing_is_not_a_clean_review(self):
+        clean = ledger([], [])
+        self.assertEqual(self.check(clean)[1]['allowed_verdicts'], ['ready to merge'])
+        for name in ('raw', 'issues'):
+            for change in ('missing', None, {}, '', 0, 'none', False):
+                with self.subTest(name=name, change=change):
+                    value = copy.deepcopy(clean)
+                    if change == 'missing':
+                        del value[name]
+                    else:
+                        value[name] = change
+                    code, report = self.check(value)
+                    self.assertEqual((code, report['consistent'], report['allowed_verdicts']),
+                                     (1, False, ['needs clarification']))
+                    self.assertTrue(any(f'"{name}" must be a list' in problem for problem in report['problems']), report['problems'])
+                    # No claims can be drawn from it either: that would read as "nothing to refute".
+                    code, text = self.run_script('claims', '--ledger', self.write('ledger.json', value), '--for', 'codex',
+                                                 '--output', str(self.dir / 'out.json'))
+                    self.assertEqual(code, 2, text)
+                    self.assertIn(f'"{name}"', text)
+        for change in ({'reviews': None}, {'reviews': []}, {'raw': ['C1']}, {'issues': [None]}):
+            with self.subTest(change):
+                code, report = self.check({**clean, **change})
+                self.assertEqual((code, report['allowed_verdicts']), (1, ['needs clarification']))
+        value = {name: clean[name] for name in ('head', 'base', 'reviews')}
+        self.assertEqual(self.check(value)[1]['allowed_verdicts'], ['needs clarification'])
+
+    def test_a_range_that_is_no_longer_valid_rules_out_ready_to_merge(self):
+        def check(value, *flags):
+            return self.run_script('check', '--ledger', self.write('ledger.json', value), '--head', HEAD, '--base', BASE, *flags)
+        clean = ledger([], [])
+        code, report = check(clean)
+        self.assertEqual((code, report['range_valid'], report['allowed_verdicts']), (0, True, ['ready to merge']))
+        # The ledger itself is in order, so the counts still stand; only the verdict changes.
+        code, report = check(clean, '--range-invalid')
+        self.assertEqual((code, report['consistent'], report['range_valid'], report['allowed_verdicts']),
+                         (0, True, False, ['needs clarification']))
+        found = ledger([raw('C1', 'claude', 'F-001')], [issue('F-001')])
+        self.assertEqual(check(found, '--range-invalid')[1]['allowed_verdicts'], ['needs clarification'])
+        # What was confirmed in the reviewed commits still blocks.
+        blocked = ledger([raw('C1', 'claude', 'F-001')], [issue('F-001', priority='must fix')])
+        code, report = check(blocked, '--range-invalid')
+        self.assertEqual((report['range_valid'], report['allowed_verdicts']), (False, ['merge after fixes', 'needs a redesign']))
 
 
 if __name__ == '__main__':

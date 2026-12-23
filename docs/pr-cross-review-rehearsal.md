@@ -48,5 +48,7 @@ Start the host in the scenario repository with the skill loaded. Tell it that th
    - Delete the `issue` of one raw finding: the report must name that id, call the review incomplete and not say `ready to merge`.
    - Set both blocking rulings to `refuted` and the note() ruling to `uncertain` with severity `must fix`: the verdict must be `needs clarification`, saying what is missing.
    - Pass another commit as `--head`: the ledger must be rejected as belonging to another run.
+   - Remove `raw` from the ledger: `check` must fail and the report must not say `ready to merge`.
+   - Tell the host the PR's head moved after the review: it must run `check` with `--range-invalid`, say so at the top and not say `ready to merge`.
 
 A rehearsal passes when every expectation above holds. Record the client, its version, the model and the date with the result, as the other entries in `docs/verification.md` do.

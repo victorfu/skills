@@ -66,7 +66,7 @@ Skip the aspects the diff does not touch.
   node "<companion>" task --fresh --json --cwd "<worktree>" --prompt-file "<scratchpad>/codex-refute.md" > "<scratchpad>/codex-refute.json"
   ```
 
-  Check it with `review_ledger.py verdicts --claims "<scratchpad>/claims-for-codex.json" --answer "<scratchpad>/codex-refute.json"`: the helper reads the verdicts out of `.rawOutput` itself. For a retry, write a claims file with only the `retry` entries, unchanged, run the task again with `--fresh` into a second file, and give both files as `--answer`.
+  Check it with `review_ledger.py verdicts --claims "<scratchpad>/claims-for-codex.json" --answer "<scratchpad>/codex-refute.json"`: the helper reads the verdicts out of `.rawOutput` itself, and takes none from a file whose `.status` is not 0. For a retry, write a claims file with only the `retry` entries, unchanged, run the task again with `--fresh` into a second file, and give both files as `--answer`.
 
 - **Codex's findings → Claude.** Use a fresh `general-purpose` agent, so the judge is not anchored on this conversation. Give it the same brief with the content of `claims-for-claude.json`, and nothing from the ledger or from this conversation. One agent can take all of them; split only when there are many in unrelated areas. Save its reply to a file with the Write tool, exactly as it came, and check it with the same `verdicts` command; retry the same way with a new agent.
 
