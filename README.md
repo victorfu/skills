@@ -10,6 +10,7 @@ Development workflow skills for [Claude Code](https://code.claude.com) and [Code
 | `address-review-feedback` | Verify review feedback and failing CI against current code before applying justified fixes; explain rejected, already-fixed and blocked concerns. |
 | `watch-pr-feedback` | Watch a PR with `gh` and run `address-review-feedback` on each new batch of review comments or failing CI, until no new feedback arrives. |
 | `audit-repository` | Audit a complete repository for verified bugs, with a coverage ledger and discussion before any fixes. |
+| `qa` | Test a running web UI in isolated sessions and report coverage and reproducible defects. |
 
 ## Requirements
 
@@ -70,7 +71,7 @@ Official sources: [Claude CLI setup](https://code.claude.com/docs/en/setup), [Cl
 
 ## Usage
 
-In Codex, select **DevFlow** with `@`, then choose **Resolve GitHub Issue**, **Address Review Feedback**, **Watch PR Feedback**, or **Audit Repository**. In Claude Code, the plugin list shows **devflow**.
+In Codex, select **DevFlow** with `@`, then choose **Resolve GitHub Issue**, **Address Review Feedback**, **Watch PR Feedback**, **Audit Repository**, or **QA**. In Claude Code, the plugin list shows **devflow**.
 
 The skill runs only when you invoke it explicitly; pasting an issue URL on its own does not trigger it.
 
@@ -156,6 +157,19 @@ This skill is read-only: it does not fix code, create branches, commit, push, op
 
 The helper and both packages are tested locally; complete model-driven audits in both clients have not yet been validated. Installing this plugin does not replace an existing standalone `repo-debugger`; use the qualified invocation above to select this skill.
 
+### Test a running web UI
+
+Only `qa` requires Microsoft [playwright-cli](https://github.com/microsoft/playwright-cli) and a working browser. After installing DevFlow above, run `npm install -g @playwright/cli@latest` yourself and check `playwright-cli --version` in the client shell. For unreleased builds use the [local package instructions](tests/qa/README.md).
+
+```text
+/devflow:qa http://localhost:3000
+$devflow:qa http://localhost:3000 Test login validation only. Limit to 5 minutes and 25 actions.
+```
+
+Give an authorized live URL to explore, or specify a journey, exclusions and budget. The default is 15 minutes or 60 actions, whichever comes first. Stay on the original origin plus explicitly approved origins. QA tests the UI and reports locally without reading the project or fixing code. Only explicitly authorized synthetic writes in isolated environments are eligible. Sign in manually in the dedicated window. Never supply passwords or secret URLs.
+
+The reply gives the absolute path. Look under `DevFlow/qa/<run-id>/` in your local user data directory for `report.md`, `coverage.json`, `issues.json` and safe attachments. Confirmation requires evidence and reproduction in a fresh session. Coverage measures identified cases only and cannot certify accessibility or performance.
+
 ## Updating
 
 ```sh
@@ -200,6 +214,8 @@ codex plugin marketplace remove victorfu-skills
 ```
 
 ## Troubleshooting
+
+- **QA shows BLOCKED**. Check PATH and `playwright-cli --help`. For missing browser binaries consult `playwright-cli install-browser --help` before installing manually. There is no MCP fallback. Missing video or trace can be covered by safe step screenshots. Insufficient proof leaves a candidate unverified.
 
 - **A different version of the skill runs**: your environment may already have a standalone skill with the same name (for example `~/.claude/skills/resolve-github-issue/`). In Claude Code, use the namespaced `/devflow:resolve-github-issue` instead.
 - **Still on the old version after updating**: restart the client or start a new session; Claude Code only refreshes its cache when the version number changes.
