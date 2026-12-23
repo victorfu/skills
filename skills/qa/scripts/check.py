@@ -251,19 +251,18 @@ HARMLESS = re.compile(rf"""(?i)<a href="[^"<>\n]*">|<[a-z][a-z0-9+.-]+:[^\s<>]*>
 
 def loads(report):
     """The lines that could fetch something from outside the run directory when it opens."""
-    found, borrowed = [], {}
+    def label(words):
+        return ' '.join(words.split()).casefold()
+    # Labels that look defined: at the start of a line or list item, or anywhere before an address.
+    borrowed = {label(match[1] or match[2] or '') for match in re.finditer(
+        r'(?m)^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[([^\[\]]{1,999})\]:'
+        r'|\[([^\[\]]{1,999})\]:[\s>]*(?=[^\s>])\S*[:/\\&]', report)}
+    found = []
     for start in re.finditer(r'!\[', report):
         image = IMAGE.match(report, start.start())
         address = unquote(image[2] or image[3]) if image else '/'
-        odd = address[0] in '/\\' or ':' in address
         # Whatever stops an image from being read as one, it then borrows a definition of its label.
-        label = r'\s+'.join(map(re.escape, image[1].split())) if image else ''
-        if label and label not in borrowed:
-            # At the start of a line or list item, or anywhere when an address seems to follow.
-            borrowed[label] = bool(re.search(
-                rf'(?im)^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[\s*{label}\s*\]:'
-                rf'|\[\s*{label}\s*\]:[\s>]*(?=[^\s>])\S*[:/\\&]', report))
-        if odd or label and borrowed[label]:
+        if address[0] in '/\\' or ':' in address or image[1].strip() and label(image[1]) in borrowed:
             found.append(start.start())
     # A blockquote marker is no end of a tag that runs over lines. Blanks keep every position.
     flat = re.sub(r'(?m)^[ \t>]+', lambda match: ' ' * len(match[0]), report)
@@ -288,10 +287,12 @@ def link_targets(blocks):
     Shown ones are inline links a reader can see and follow: an image, or a link with text.
     Definitions and HTML tags are not."""
     # Code spans become a letter, so one can be link text but cannot hold a link. A span may run
-    # over lines of a paragraph, but not into a heading, table row or list item, or out of one.
-    text = re.sub(r'(?m)^( {0,3}#.*|[ \t]*\|.*)$', r'\n\1\n', blocks)
-    text = re.sub(r'(?m)^(?=[ \t]*(?:[-*+]|\d+[.)])[ \t])', '\n', text)
-    text = re.sub('(?s)' + TICKS + r'(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)', 'x', text)
+    # over lines of a paragraph, but not into or out of a heading, table row or list item. A NUL
+    # marks those edges while spans are matched.
+    text = blocks.replace('\0', '')
+    text = re.sub(r'(?m)^([ \t>]*(?:#{1,6}[ \t]|\|).*|[ \t>]*(?:=+|-+)[ \t]*)$', '\0\\1\0', text)
+    text = re.sub(r'(?m)^(?=[ \t>]*(?:[-*+]|\d+[.)])[ \t])', '\0', text)
+    text = re.sub('(?s)' + TICKS + r'(?:(?!\n[ \t]*\n)[^\0])*?(?<!`)\1(?!`)', 'x', text).replace('\0', '')
     text = text.replace('\\(', '%28').replace('\\)', '%29')
     text = re.sub(r'\\[\\\[\]<>!]', 'x', text)
     defined = re.findall(DEFINITION, text)
