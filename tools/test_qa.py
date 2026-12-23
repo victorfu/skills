@@ -557,10 +557,15 @@ class CheckerTests(unittest.TestCase):
                        '> ![shot][r]\n>\n> [r]: https://example.test/a.png',
                        '![shot](https://example.test/a(b(c(d))).png)',
                        '<img src="coverage.json" srcset="https://example.test/a.png 1x">',
-                       '<img srcset="coverage.json 1x, //example.test/a.png 2x" src="coverage.json">', '![x](%2F%2Fexample.test/a.png)'):
+                       '<img srcset="coverage.json 1x, //example.test/a.png 2x" src="coverage.json">',
+                       '<img src="coverage.json" alt="A > B" srcset="https://example.test/a.png 1x">',
+                       '> ![shot][r]\n>\n> [r]:\n> https://example.test/a.png',
+                       '![a [b [c]]](https://example.test/a.png)', '![x](%2F%2Fexample.test/a.png)'):
             with self.subTest(remote=remote):
                 self.reject(outside, add(remote))
-        for inert in ('[site](https://example.test/) and <a href="https://example.test/">site</a>',
+        for inert in ('<span title="https://example.test/">Staging</span>',
+                      '[a [b [c]]](https://example.test/) and [![s](coverage.json)](https://example.test/)',
+                      '[site](https://example.test/) and <a href="https://example.test/">site</a>',
                       'The target was https://example.test/elvis and <https://example.test/>.',
                       '`![shot](https://example.test/a.png)`', '```\n<img src="https://example.test/a.png">\n```',
                       'Ratio 3:2, time 10:30, see [Ledger](coverage.json#top).'):

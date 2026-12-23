@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import datetime
 import errno
 import html
+from html.parser import HTMLParser
 import json
 import math
 import os
@@ -90,6 +91,7 @@ def read(root, name):
     special = f'{name} must be a regular file in the run directory, not a link or a special file'
     try:
         # Checked by name first where the platform cannot refuse a link or a directory at open.
+        # There, a file swapped for a link between this check and the open would still be read.
         if (root / name).is_symlink() or (root / name).is_dir():
             raise Invalid(special)
         handle = os.open(root / name, flags)
@@ -230,6 +232,29 @@ INLINE = re.compile(rf'(!?)\[{LABEL}\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\((?:[^()\s]|\
 DEFINITION = rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+){TITLE}[ \t]*$'
 
 
+class Loads(HTMLParser):
+    """Addresses an HTML tag would load when the report opens. An anchor only waits for a click."""
+    LOADING = ('src', 'srcset', 'poster', 'data', 'background')
+
+    @classmethod
+    def found(cls, text):
+        parser = cls()
+        parser.remote = set()
+        try:
+            parser.feed(text)
+            parser.close()
+        except (AssertionError, ValueError):  # markup the parser gives up on: keep what it found
+            pass
+        return parser.remote
+
+    def handle_starttag(self, tag, attributes):
+        for name, value in attributes:
+            if value and (name in self.LOADING or name == 'href' and tag != 'a'):
+                for part in value.split(',') if name == 'srcset' else [value]:
+                    if re.match(r'\s*(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[/\\]{2})', part):
+                        self.remote.add(part.strip())
+
+
 def link_targets(blocks):
     """Relative link targets as (shown, defined, every), then the remote targets a viewer would load.
     Shown ones are inline links a reader can see and follow: an image, or a link with text.
@@ -265,14 +290,19 @@ def link_targets(blocks):
         return {plain(item).removeprefix('./') for item in items if plain(item) and not remote(plain(item))}
     external = {plain(item) for item in loaded if remote(plain(item))}
     # The patterns above follow well-formed links. These looser ones catch what a renderer
-    # still loads: an image whose address starts remote however it continues, a definition
-    # inside a blockquote, and any address in an HTML tag other than an anchor.
+    # still loads: an image whose address starts remote, whatever its label or the rest of the
+    # address looks like, and a definition inside a blockquote or split over two lines.
     away = r'(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[/\\]{2}|%2[fF]%2[fF])'
-    external.update(re.findall(rf'!\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*<?\s*({away}[^\s)>]*)', text))
-    external.update(re.findall(rf'(?m)^(?:[ \t]*>)*[ \t]*\[(?!\^)[^\]\n]+\]:\s*<?({away}\S*)', text))
-    for tag, rest in re.findall(r'(?is)<([a-z][a-z0-9]*)(\s[^<>]*)>', text):
-        if tag.lower() != 'a':
-            external.update(re.findall(r'(?i)(?:[a-z][a-z0-9+.-]*:)?//[^\s"\'<>]+', rest))
+    for match in re.finditer(rf'\]\(\s*<?\s*({away}[^\s)>]*)', text):
+        depth, at = 1, match.start()
+        while depth and at:  # walk back to the bracket that opens this label
+            at -= 1
+            depth += (text[at] == ']') - (text[at] == '[')
+        if not depth and text[at - 1:at] == '!':
+            external.add(match[1])
+    external.update(re.findall(
+        rf'(?m)^(?:[ \t]*>)*[ \t]*\[(?!\^)[^\]\n]+\]:[ \t]*(?:\n(?:[ \t]*>)*)?[ \t]*<?({away}\S*)', text))
+    external.update(Loads.found(text))
     return relative(shown), relative(defined), relative(shown + hidden + defined), external
 
 
