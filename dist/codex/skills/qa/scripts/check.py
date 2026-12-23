@@ -7,7 +7,6 @@ from collections import Counter
 from datetime import datetime
 import errno
 import html
-from html.parser import HTMLParser
 import json
 import math
 import os
@@ -232,54 +231,31 @@ INLINE = re.compile(rf'(!?)\[{LABEL}\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\((?:[^()\s]|\
 DEFINITION = rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+){TITLE}[ \t]*$'
 
 
-class Loads(HTMLParser):
-    """Counts what an HTML tag could fetch when the report opens: a remote address in any
-    attribute, a style that names a URL, or a style sheet. An anchor's href waits for a click,
-    and descriptive attributes fetch nothing."""
-    INERT = ('title', 'alt', 'cite', 'datetime', 'lang', 'id', 'class', 'name', 'value')
-
-    @classmethod
-    def found(cls, text):
-        parser = cls()
-        parser.count = 0
-        try:
-            parser.feed(text)
-            parser.close()
-        except (AssertionError, ValueError):  # markup the parser gives up on: keep what it found
-            pass
-        return parser.count
-
-    def handle_starttag(self, tag, attributes):
-        self.count += tag in ('style', 'base', 'meta')
-        for name, value in attributes:
-            value = value or ''
-            if name == 'style':
-                self.count += 'url' in value.lower() or '@import' in value.lower()
-            elif name in self.INERT or name.startswith('aria-') or (tag, name) == ('a', 'href'):
-                continue
-            else:
-                self.count += bool(re.search(r'(?:^|[\s,])\s*(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[/\\]{2})', value))
-
-
-# The one way to write an image: on one line, a plain label, and a relative address with no
-# scheme, no leading slash and nothing that needs decoding. Everything a renderer might turn
-# into an image starts with these two characters, so any other use of them is refused.
-IMAGE = re.compile(r"""!\[[^\[\]\\<>`\n]*\]\((?:<(?![/\\])[^<>:\\&\n]+>|(?![/\\])[^\s()<>:\\&]+)"""
-                   r"""(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?\)""")
+# The only ways to write "![" and "<" plus a letter in a report. Everything a renderer could
+# turn into an image or a tag starts with one of them, so any other use is refused, quoted or
+# not, and nothing here has to predict how a renderer reads odd markup.
+# An image: one line, a plain label, a relative address, and no character that could end it
+# early (a backslash, a backtick, a table pipe) and leave its label to a link definition.
+IMAGE = re.compile(r"""!\[[^\[\]\\<>`|\n]*\]\((?:<([^<>\\`|&\n]+)>|([^\s()<>\\`|&"']+))"""
+                   r"""(?:[ \t]+(?:"[^"\\<>`|\n]*"|'[^'\\<>`|\n]*'))?\)""")
+# A tag without attributes loads nothing, except that a style or script holds content that
+# can. An anchor's address and an autolink wait for a click.
+TAG = re.compile(r"""(?i)<(?!style|script)[a-z][a-z0-9-]*[ \t]*/?>|<a href="[^"<>\n]*">|<[a-z][a-z0-9+.-]+:[^\s<>]*>""")
 
 
 def loads(report):
-    """How many things in the report could fetch from outside the run directory when it opens.
-    Nothing is exempt as quoted, because that is where a checker and a renderer can disagree."""
+    """How many things in the report could fetch from outside the run directory when it opens."""
     odd = 0
     for start in re.finditer(r'!\[', report):
         image = IMAGE.match(report, start.start())
-        # Percent-encoding must not smuggle in a scheme or a leading slash either.
-        address = unquote(image[0].split('](', 1)[1].lstrip('<')) if image else ':'
-        odd += bool(re.match(r'[/\\]', address) or ':' in address.split('"')[0].split("'")[0])
-    # A tag split over lines inside a blockquote or list is whole again without the markers.
-    flat = re.sub(r'(?m)^[ \t]*(?:(?:>|[-*+]|\d+[.)])[ \t]*)+', '', report)
-    return odd + max(Loads.found(report), Loads.found(flat))
+        address = unquote(image[1] or image[2]) if image else ':'
+        odd += address[0] in '/\\' or ':' in address
+    for start in re.finditer(r'<[a-zA-Z]', report):
+        # A link address in angle brackets is no tag as long as it holds no "=".
+        address = re.search(r'\](?:\(|:[ \t]*)$', report[max(0, start.start() - 40):start.start()]) \
+            and re.match(r'(?i)<(?!style|script)[^<>=\n]+>', report[start.start():])
+        odd += not (address or TAG.match(report, start.start()))
+    return odd
 
 
 def link_targets(blocks):
@@ -373,7 +349,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         # Drop one outer pipe on each side. A second one is an empty cell and shifts the columns.
         inner = re.sub(r'(?<!\\)\|$', '', line.strip().removeprefix('|'))
         # A table splits at pipes before it reads links, so reduce links cell by cell.
-        return [visible(cell).strip() for cell in re.split(r'(?<!\\)\|', inner)]
+        return [cell.strip() for cell in re.split(r'(?<!\\)\|', inner)]
 
     rows, listed, width, tabled = {}, {}, None, set()
     for number, line in enumerate(source):
@@ -389,7 +365,8 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         if width or heading:
             tabled.add(number)  # a real table row, so a line of dashes below it is no underline
         # Drop one outer pipe on each side. A second one is an empty cell and shifts the columns.
-        plain = split(line)
+        source_cells = split(line)
+        plain = [visible(cell).strip() for cell in source_cells]
         cells = [cell.strip('*_`') for cell in plain]
         key = plain[0] if plain[0] in scenarios else cells[0]
         # A header opens a table and sits on a delimiter row with pipes. A bare --- is a rule.
@@ -403,7 +380,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         if key in scenarios:
             require(key not in rows, f'report.md has more than one table row for {key}')
             rows[key] = cells
-            listed[key] = plain  # unstripped, so an ID keeps its own underscores
+            listed[key] = source_cells
         else:
             require(len(cells) < 5 or not any(re.match(rf'{re.escape(status)}(?![A-Za-z0-9/-])', cells[4])
                                               for status in STATUSES[:4]),
@@ -414,9 +391,12 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         require(len(rows[key]) > 4 and re.match(rf'{re.escape(status)}(?![A-Za-z0-9/-])', rows[key][4]),
                 f'report.md row {key} must begin its fifth cell with the status {status}')
         # The sixth cell names this scenario's issues, all of them and no others.
-        named = [name.strip('*`') for name in re.split(r'[\s,;，、]+', ''.join(listed[key][5:6]))]
-        named = {name for name in named if name and name not in ('-', '–', '—', 'none', 'None', '無', '无')}
-        require(named == set(scenario['issue_ids']),
+        # Read from the source, where only an inline link hides nothing a reader would see.
+        cell = INLINE.sub(lambda match: match[2], ''.join(listed[key][5:6])).strip()
+        named = [re.sub(r'^(\*\*|\*|`)(.*)\1$', r'\2', name) for name in re.split(r'[\s,;，、]+', cell) if name]
+        if not scenario['issue_ids'] and cell in ('-', '–', '—', 'none', 'None', '無', '无'):
+            named = []
+        require(sorted(named) == sorted(scenario['issue_ids']),
                 f'report.md row {key} must list exactly its issue IDs in the sixth cell: '
                 f'{", ".join(scenario["issue_ids"]) or "none"}')
 
@@ -454,8 +434,8 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
     shown, defined, targets = link_targets(blocks)
     outside = loads(report)
     require(not outside, f'report.md has {outside} image(s) or HTML tag(s) that could load from outside the run '
-                         'directory. Write an image only as ![text](path) with a relative path on one line, also inside '
-                         'quoted code, and a web address as plain text or an ordinary link')
+                         'directory. Write an image only as ![text](path) with a plain relative path on one line, '
+                         'and no HTML tag with attributes, also inside quoted code')
     for name in evidence:
         require(name in shown, f'report.md does not link {name} with an inline image or a link that has text')
     for target in sorted(targets):

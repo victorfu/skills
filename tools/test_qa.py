@@ -566,6 +566,13 @@ class CheckerTests(unittest.TestCase):
                        '> ```\n> quoted\n\n![s](https://example.test/a.png)\n\n> ```',
                        '<!-- note\n\n-->![s](https://example.test/a.png)<!-- -->',
                        '![status][logo]\n\n- [logo]: https://example.test/pixel',
+                       '![x](coverage.json "a\\")\n\n[x]: https://example.test/p',
+                       '![x](coverage.json "a ` b") `\n\n[x]: https://example.test/p',
+                       '| ![x](coverage.json "a|b") |\n| --- |\n\n[x]: https://example.test/p',
+                       '`<script>`\n\n> <img\n> src="https://example.test/p">',
+                       '> <img\n> src="https&#9;://example.test/p">', '[x](<img src=//example.test/p>', '[x](<style>@import "//example.test/p"</style>',
+                       '<p style=\'background-image:image-set("https://example.test/p" 1x)\'>x</p>',
+                       '<div style="background: u\\72l(https://example.test/p)">x</div>', '<img/src=//example.test/p>',
                        '> <img\n> src="https://example.test/p">', '> <video\n> poster="https://example.test/p"></video>',
                        '> ![a\\]](\n> https&colon;//example.test/p)', '![<span title="]">a</span>](https://example.test/p)',
                        '<p style="background:url(https://example.test/p)">x</p>', '<style>p{}</style>',
@@ -580,12 +587,13 @@ class CheckerTests(unittest.TestCase):
                        '![logo]\n\n1. [logo]:\n   //example.test/pixel', '![a [b]][]\n\n  - [a [b]]: https://example.test/p', '![x](%2F%2Fexample.test/a.png)'):
             with self.subTest(remote=remote):
                 self.reject(outside, add(remote))
-        for inert in ('- [d]: https://example.test/doc\n  See [docs][d].', '[r]: file:///etc/hosts',
+        for inert in ('Press `<button>`, then <br> and <https://example.test/>, with 3 < 5 and a<=b.',
+                      '- [d]: https://example.test/doc\n  See [docs][d].', '[r]: file:///etc/hosts',
                       '![a shot](coverage.json "title") and ![](<coverage.json>) and `![x](coverage.json)`',
                       'The page loads its logo from https://example.test/a.png in an `img` tag.',
                       'Seen once.[^1]\n\n[^1]: https://example.test/docs explains it.',
                       'See [docs]: https://example.test/ for more, and [docs](https://example.test/).',
-                      '<span title="https://example.test/">Staging</span>',
+                      '[Save](<coverage.json>)',
                       '[a [b [c]]](https://example.test/) and [![s](coverage.json)](https://example.test/)',
                       '[site](https://example.test/) and <a href="https://example.test/">site</a>',
                       'The target was https://example.test/elvis and <https://example.test/>.',
@@ -599,7 +607,7 @@ class CheckerTests(unittest.TestCase):
             (broken, add('[shot](screenshots/none.png "title")')),
             (broken, add("[shot](<screenshots/none.png> 'title')")),
             (defined, add('[shot][1]\n\n[1]: screenshots/none.png')),
-            (broken, add('<img src="screenshots/none.png">')),
+            (outside, add('<img src="screenshots/none.png">')),
             (broken, add('[shot](./screenshots/none.png#top)')),
             ('report.md link screenshots/no ne.png is missing', add('[shot](<screenshots/no ne.png>)')),
             ('report.md link ../outside.md is missing, empty or outside', add('[up](../outside.md)')),
@@ -609,8 +617,8 @@ class CheckerTests(unittest.TestCase):
             (broken, add('<a href="screenshots/none.png">shot</a>')),
             (broken, add('[![s](coverage.json)](screenshots/none.png)')),
             (broken, add('[proof [1]](screenshots/none.png)')),
-            (broken, add('<img src=screenshots/none.png>')),
-            (broken, add("<IMG alt='x' SRC = 'screenshots/none.png'>")),
+            (outside, add('<img src=screenshots/none.png>')),
+            (outside, add("<IMG alt='x' SRC = 'screenshots/none.png'>")),
             (defined, add('   [1]: <screenshots/none.png> "title"')),
             ('reads as a link definition (quote such text in a code span), and its target Failed is missing',
              add('[error]: Failed')),
@@ -635,7 +643,7 @@ class CheckerTests(unittest.TestCase):
                 self.accept(add(extra))
         hidden = 'report.md does not link screenshots/a.png with an inline image or a link that has text'
         for style in (lambda name: f'[proof][1]\n\n[1]: {name}', lambda name: f'[proof]: {name}',
-                      lambda name: f'<img src="{name}">', lambda name: f'<a href="{name}"></a>',
+                      lambda name: f'<a href="{name}"></a>',
                       lambda name: f'[]({name})', lambda name: f'[ ]({name} "title")',
                       lambda name: f'[x]: coverage.json "[proof]({name})"',
                       lambda name: f'[x]:\n  coverage.json "[proof]({name})"',
@@ -748,6 +756,8 @@ class CheckerTests(unittest.TestCase):
             ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| I1_ |')),
             ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| |')),
             ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| none |')),
+            *[('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', f'| {cell} |'))
+              for cell in ('[I1][BUG]', '[I1][404]', 'I1, none', 'I1 I1', '—')],
             ('report.md row S1 must list exactly its issue IDs in the sixth cell: none',
              swap(s1, s1.replace('|  |', '| I1 |', 1))),
             ('report.md row S1 must list exactly its issue IDs in the sixth cell: I2',
@@ -792,6 +802,13 @@ class CheckerTests(unittest.TestCase):
             run.issue['id'] = 'I1_'
             run.s2['issue_ids'] = ['I1_']
         self.accept(renamed)
+
+        def plainly_named(run):
+            run.issue['id'] = 'none'
+            run.s2['issue_ids'] = ['none']
+        self.accept(plainly_named)
+        self.accept(swap('| I1 |', '| [I1](issues.json) |'))
+        self.accept(swap(s1, s1.replace('|  |', '| — |', 1)))
         self.accept(swap('| I1 |', '| **I1**, |'))
         self.accept(report(lambda text: text + '\n#### I1 步驟\n\n| Attempt | Result |\n| :-- | --: |\n| 1 | observed |\n'))
 
