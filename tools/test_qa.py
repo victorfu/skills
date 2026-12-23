@@ -553,7 +553,11 @@ class CheckerTests(unittest.TestCase):
                        '![shot][r]\n\n[r]: https://example.test/a.png', '[r]: file:///etc/hosts',
                        '![shot](<HTTPS://example.test/a b.png> "t")', '[![s](https://example.test/a.png)](coverage.json)',
                        '<video poster=https://example.test/p.png></video>',
-                       '<link rel="stylesheet" href="https://example.test/s.css">', '![x](%2F%2Fexample.test/a.png)'):
+                       '<link rel="stylesheet" href="https://example.test/s.css">',
+                       '> ![shot][r]\n>\n> [r]: https://example.test/a.png',
+                       '![shot](https://example.test/a(b(c(d))).png)',
+                       '<img src="coverage.json" srcset="https://example.test/a.png 1x">',
+                       '<img srcset="coverage.json 1x, //example.test/a.png 2x" src="coverage.json">', '![x](%2F%2Fexample.test/a.png)'):
             with self.subTest(remote=remote):
                 self.reject(outside, add(remote))
         for inert in ('[site](https://example.test/) and <a href="https://example.test/">site</a>',
