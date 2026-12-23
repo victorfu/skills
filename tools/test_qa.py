@@ -547,10 +547,10 @@ class CheckerTests(unittest.TestCase):
 
         def linked(style):
             return lambda run: (run.confirm(), setattr(run, 'report', run.markdown(style)))
-        outside = 'image or link definition target(s) outside the run directory'
+        outside = 'that could load from outside the run directory'
         for remote in ('![shot](https://example.test/a.png)', '<img src="https://example.test/a.png">',
                        '<img src=//example.test/a.png>', '![shot](//example.test/a.png)',
-                       '![shot][r]\n\n[r]: https://example.test/a.png', '[r]: file:///etc/hosts',
+                       '![shot][r]\n\n[r]: https://example.test/a.png',
                        '![shot](<HTTPS://example.test/a b.png> "t")', '[![s](https://example.test/a.png)](coverage.json)',
                        '<video poster=https://example.test/p.png></video>',
                        '<link rel="stylesheet" href="https://example.test/s.css">',
@@ -566,6 +566,10 @@ class CheckerTests(unittest.TestCase):
                        '> ```\n> quoted\n\n![s](https://example.test/a.png)\n\n> ```',
                        '<!-- note\n\n-->![s](https://example.test/a.png)<!-- -->',
                        '![status][logo]\n\n- [logo]: https://example.test/pixel',
+                       '> <img\n> src="https://example.test/p">', '> <video\n> poster="https://example.test/p"></video>',
+                       '> ![a\\]](\n> https&colon;//example.test/p)', '![<span title="]">a</span>](https://example.test/p)',
+                       '<p style="background:url(https://example.test/p)">x</p>', '<style>p{}</style>',
+                       '![shot][local]\n\n[local]: coverage.json', '![shot](/etc/hosts)', 'The page shows ![ as text.',
                        '> ![logo](\n> https://example.test/pixel)', '- ![logo](\n  <https://example.test/pixel>)',
                        '> > ![logo](\n> >    //example.test/pixel "t")', '![logo][r]\n\n> [r]:\n> https://example.test/p',
                        '`![shot](https://example.test/a.png)`', '```\n<img src="https://example.test/a.png">\n```',
@@ -576,7 +580,9 @@ class CheckerTests(unittest.TestCase):
                        '![logo]\n\n1. [logo]:\n   //example.test/pixel', '![a [b]][]\n\n  - [a [b]]: https://example.test/p', '![x](%2F%2Fexample.test/a.png)'):
             with self.subTest(remote=remote):
                 self.reject(outside, add(remote))
-        for inert in ('The page loads its logo from https://example.test/a.png in an `img` tag.',
+        for inert in ('- [d]: https://example.test/doc\n  See [docs][d].', '[r]: file:///etc/hosts',
+                      '![a shot](coverage.json "title") and ![](<coverage.json>) and `![x](coverage.json)`',
+                      'The page loads its logo from https://example.test/a.png in an `img` tag.',
                       'Seen once.[^1]\n\n[^1]: https://example.test/docs explains it.',
                       'See [docs]: https://example.test/ for more, and [docs](https://example.test/).',
                       '<span title="https://example.test/">Staging</span>',
@@ -736,12 +742,15 @@ class CheckerTests(unittest.TestCase):
             ('report.md row S1 must begin its fifth cell with the status PASS',
              swap(s1, '| S1 | a | b | [result](coverage.json "note| FAIL |") | PASS |')),
             (unknown, report(lambda text: text + '\n- item\n\n  ~~~\n  quoted\n      ~~~\n  ~~~\n\n' + rogue + '\n')),
-            ('report.md row S2 names the issue I99, which issues.json lacks', swap('| I1 |', '| I99 |')),
-            ('report.md row S2 must list its issue IDs in the sixth cell: I1', swap('| I1 |', '| |')),
-            ('report.md row S2 must list its issue IDs in the sixth cell: I1', swap('| I1 |', '| none |')),
-            ('report.md row S1 must list its issue IDs in the sixth cell: none',
+            ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| I99 |')),
+            ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| I1, BUG |')),
+            ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| I1, 404 |')),
+            ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| I1_ |')),
+            ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| |')),
+            ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| none |')),
+            ('report.md row S1 must list exactly its issue IDs in the sixth cell: none',
              swap(s1, s1.replace('|  |', '| I1 |', 1))),
-            ('report.md row S1 must list its issue IDs in the sixth cell: I2',
+            ('report.md row S1 must list exactly its issue IDs in the sixth cell: I2',
              lambda run: (run.confirm(), run.issues['issues'].append(dict(run.issue, id='I2', scenario_ids=['S1'])),
                           run.s1.update(issue_ids=['I2'], status='FAIL'),
                           setattr(run, 'report', run.markdown().replace('| I1 |', '| Ix |').replace('| I2 |', '| I1 |')
@@ -779,6 +788,11 @@ class CheckerTests(unittest.TestCase):
                        '| a | b | c | d | FAIL |\n|---|---|---|---|---|\n| 1 | 0 | 0 | 0 | 0 |'):
             with self.subTest(quoted=quoted):
                 self.accept(report(lambda text: text + '\n' + quoted + '\n'))
+        def renamed(run):
+            run.issue['id'] = 'I1_'
+            run.s2['issue_ids'] = ['I1_']
+        self.accept(renamed)
+        self.accept(swap('| I1 |', '| **I1**, |'))
         self.accept(report(lambda text: text + '\n#### I1 步驟\n\n| Attempt | Result |\n| :-- | --: |\n| 1 | observed |\n'))
 
     def test_documented_values_are_accepted(self):
