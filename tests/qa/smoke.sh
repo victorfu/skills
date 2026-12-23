@@ -40,18 +40,24 @@ python3 "$fixture" >server.log 2>&1 &
 pid=$!
 session=
 browser=
-# close exits 0 and prints a line even when it reached no browser, so a close is only
-# trusted when the CLI says it closed this session and the browser's process is gone.
+# close exits 0 and prints a line even when it reached no browser. The process ID that open
+# prints is the CLI's daemon, and the browser is its child. A close is only trusted when the
+# CLI says it closed this session and the daemon and the browser noted before it are all gone.
 shut() {
-  local out
+  local out one alive
   out=$(playwright-cli -s="$1" close 2>&1) || { echo "$out" >&2; return 1; }
   echo "$out"
   case "$out" in *"' closed"*) ;; *) return 1 ;; esac
   [ -n "$2" ] || return 1
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    kill -0 "$2" 2>/dev/null || return 0
+    alive=
+    for one in $2; do
+      if kill -0 "$one" 2>/dev/null; then alive=$one; fi
+    done
+    [ -n "$alive" ] || return 0
     sleep 0.5
   done
+  echo "Process $alive is still running" >&2
   return 1
 }
 cleanup() {
@@ -97,6 +103,9 @@ for round in first fresh; do
   "${cli[@]}" open "$url" | tee opened
   browser=$(sed -n 's/.*opened with pid \([0-9][0-9]*\).*/\1/p' opened | head -n 1)
   [ -n "$browser" ] || fail 'open did not report a process id'
+  children=$(pgrep -P "$browser" | tr '\n' ' ') || :
+  [ -n "$children" ] || fail 'the daemon has no browser process to watch'
+  browser="$browser $children"
   "${cli[@]}" snapshot main --raw >base
   cat base
   grep -q 'New visitor' base || fail "$round session did not start with fresh storage"
@@ -154,7 +163,7 @@ for round in first fresh; do
     "${cli[@]}" snapshot main --raw >alive
     grep -q 'Returning visitor' alive || fail 'the session did not survive the unknown ref'
   fi
-  shut "$session" "$browser" || fail "session $session (pid $browser) may still be running"
+  shut "$session" "$browser" || fail "session $session (processes $browser) may still be running"
   session=
   browser=
 done

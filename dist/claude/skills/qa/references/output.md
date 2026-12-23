@@ -44,7 +44,7 @@ Report counts by status and the conclusive fraction among identified scenarios o
 
 Parse both files, check unique IDs and reciprocal links, count attempts, recompute totals and check each file on disk. Compare every ID, status, count and attachment against Markdown. Correct inconsistencies before delivery.
 
-After writing all three files run the [local checker](../scripts/check.py) with `python3 <skill-directory>/scripts/check.py <run-directory>` whenever Python 3.10+ is available. It reads only the run directory and the skill's templates, and refuses a report file that is a link or not a regular file. Exit 0 prints a summary. Exit 1 names the first inconsistency. Exit 2 or a traceback means the checker itself could not run.
+After writing all three files run the [local checker](../scripts/check.py) with `python3 <skill-directory>/scripts/check.py <run-directory>` whenever Python 3.10+ is available. It reads only the run directory and the skill's templates, and refuses a report file that is a link or not a regular file. Exit 0 prints a summary. Exit 1 names the first inconsistency. Exit 2 or a traceback means the checker itself could not run. It finishes in seconds, so stop it after a minute and treat that the same way.
 
 - On exit 1 correct the file that is wrong so that it states what was observed, then rerun. Never change a status, verification, attempt or count only to pass.
 - On exit 2 (wrong arguments, a path that is not a directory, an old Python, missing templates), a traceback or missing Python leave the data alone.

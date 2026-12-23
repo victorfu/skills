@@ -564,10 +564,15 @@ class CheckerTests(unittest.TestCase):
                        '| a | b | c |\n| --- | --- | --- |\n| ` | ![s](https://example.test/a.png) | ` |',
                        '> ```\n\n![s](https://example.test/a.png)',
                        '> ```\n> quoted\n\n![s](https://example.test/a.png)\n\n> ```',
-                       '<!-- note\n\n-->![s](https://example.test/a.png)<!-- -->', '![x](%2F%2Fexample.test/a.png)'):
+                       '<!-- note\n\n-->![s](https://example.test/a.png)<!-- -->',
+                       '![status][logo]\n\n- [logo]: https://example.test/pixel',
+                       '![status][^logo]\n\n[^logo]: https://example.test/pixel',
+                       '![logo]\n\n1. [logo]:\n   //example.test/pixel', '![a [b]][]\n\n  - [a [b]]: https://example.test/p', '![x](%2F%2Fexample.test/a.png)'):
             with self.subTest(remote=remote):
                 self.reject(outside, add(remote))
-        for inert in ('~~~text\n![s](https://example.test/a.png)\n~~~', '\\![s](https://example.test/a.png)',
+        for inert in ('Seen once.[^1]\n\n[^1]: https://example.test/docs explains it.',
+                      'See [docs]: https://example.test/ for more, and [docs](https://example.test/).',
+                      '~~~text\n![s](https://example.test/a.png)\n~~~', '\\![s](https://example.test/a.png)',
                       '<span title="https://example.test/">Staging</span>',
                       '[a [b [c]]](https://example.test/) and [![s](coverage.json)](https://example.test/)',
                       '[site](https://example.test/) and <a href="https://example.test/">site</a>',

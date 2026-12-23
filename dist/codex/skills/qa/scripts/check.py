@@ -270,6 +270,18 @@ def loads(text):
             found.add(match[1])
     found.update(re.findall(
         rf'(?m)^(?:[ \t]*>)*[ \t]*\[(?!\^)[^\]\n]+\]:[ \t]*(?:\n(?:[ \t]*>)*)?[ \t]*<?({away}\S*)', text))
+    # An image can also take its address from a definition, by a full, collapsed or shortcut
+    # reference. That definition may sit in a list item, and its label may start with a caret,
+    # so once such an image exists every remote definition counts, wherever it is written.
+    referenced = False
+    for match in re.finditer(r'!\[', text):
+        depth, at = 1, match.end()
+        while depth and at < len(text):
+            depth += (text[at] == '[') - (text[at] == ']')
+            at += 1
+        referenced = referenced or not depth and text[at:at + 1] != '('
+    if referenced:
+        found.update(re.findall(rf'\]:[ \t]*(?:\n(?:[ \t]*>)*)?[ \t]*<?({away}\S*)', text))
     return found | Loads.found(text)
 
 
