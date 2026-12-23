@@ -22,7 +22,7 @@
     "skills/cross-review/scripts/codex_settings.py": "bf3c74aca98d1a3a1278a186a6506da1d925c6c7bae4a24822075c5c7d827c76",
     "skills/cross-review/scripts/review_ledger.py": "d3687bb187cf1f424b1782eb2339812af2ca9a9363653c4005bc5ea93db0d728",
     "skills/cross-review/scripts/review_plan.py": "c3d9a3ebf9449e94e2c143315d7f2236128e33387f17cd1de02eecb23b87b973",
-    "skills/qa/SKILL.md": "de2ecaf9e998d8f9ac06aeaa76f5cbc408cd20a6678f544835e64f3593092a90",
+    "skills/qa/SKILL.md": "a821c1a307ce44c4c258f3ef1a08963ecbe3e2ebd9a88f3b1eb8fa1185f2130c",
     "skills/qa/agents/openai.yaml": "4922769de39b4d565084aab7578e7a24a36c08fd1c81853c2c4b987634e384ac",
     "skills/qa/references/cli.md": "30769474231ac249595c090f66131b7766aeb18af03072fadf793841a1418bd2",
     "skills/qa/references/explore.md": "1ebca5202229fdbb8c5705b1029262bdc0821b503b026b63bedd56d023fd179d",
