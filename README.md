@@ -166,7 +166,7 @@ Only `qa` requires Microsoft [playwright-cli](https://github.com/microsoft/playw
 $devflow:qa http://localhost:3000 Test booking search, filters and reload only. Never create or cancel a booking. Limit to 5 minutes and 25 actions.
 ```
 
-Give an authorized live URL to explore, or specify a journey, exclusions and budget. The default is 15 minutes or 60 actions, whichever comes first. Stay on the original origin plus explicitly approved origins. QA tests the UI and reports locally without reading the project or fixing code. Only explicitly authorized synthetic writes in isolated environments are eligible. Sign in manually in the dedicated window. Never supply passwords or secret URLs. QA stops with BLOCKED when `PLAYWRIGHT_MCP_*` variables or `~/.playwright/cli.config.json` are present, because they can attach an existing browser or profile.
+Give an authorized live URL to explore, or specify a journey, exclusions and budget. The default is 15 minutes or 60 actions, whichever comes first. Stay on the original origin plus explicitly approved origins. QA tests the UI and reports locally without reading the project or fixing code. Only explicitly authorized synthetic writes in isolated environments are eligible. Sign in manually in the dedicated window. Never supply passwords or secret URLs. QA stops with BLOCKED when `PLAYWRIGHT_MCP_*` or `PWTEST_*` variables or a playwright-cli `cli.config.json` are present, because they can attach an existing browser or profile.
 
 The reply gives the absolute path. Look under `DevFlow/qa/<run-id>/` in your local user data directory for `report.md`, `coverage.json`, `issues.json` and safe attachments. Confirmation requires evidence and reproduction in a fresh session. Coverage measures identified cases only and cannot certify accessibility or performance.
 
@@ -215,7 +215,7 @@ codex plugin marketplace remove victorfu-skills
 
 ## Troubleshooting
 
-- **QA shows BLOCKED**. Check PATH and `playwright-cli --help`. For missing browser binaries consult `playwright-cli install-browser --help` before installing manually. There is no MCP fallback. If it names a `PLAYWRIGHT_MCP_*` variable or `~/.playwright/cli.config.json`, clear that for the client shell. Missing video or trace can be covered by safe step screenshots. Insufficient proof leaves a candidate unverified.
+- **QA shows BLOCKED**. Check PATH and `playwright-cli --help`. For missing browser binaries consult `playwright-cli install-browser --help` before installing manually. There is no MCP fallback. If it names a `PLAYWRIGHT_MCP_*` or `PWTEST_*` variable or a `cli.config.json`, clear that for the client shell. Missing video or trace can be covered by safe step screenshots. Insufficient proof leaves a candidate unverified.
 
 - **A different version of the skill runs**: your environment may already have a standalone skill with the same name (for example `~/.claude/skills/resolve-github-issue/`). In Claude Code, use the namespaced `/devflow:resolve-github-issue` instead.
 - **Still on the old version after updating**: restart the client or start a new session; Claude Code only refreshes its cache when the version number changes.

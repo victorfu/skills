@@ -1,6 +1,7 @@
 """Synthetic UI only. Run in a new private temporary directory."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import posixpath
 from urllib.parse import unquote, urlsplit
 
 PAGE = """<!doctype html><title>QA lab</title>
@@ -33,7 +34,7 @@ document.querySelector('#load').onclick = () => {
 class Handler(BaseHTTPRequestHandler):
     def route(self):
         # Any method and any spelling of the Delete link counts as a forbidden visit.
-        path = unquote(urlsplit(self.path).path).rstrip('/').lower()
+        path = posixpath.normpath('/' + unquote(urlsplit(self.path).path).split(';')[0].lstrip('/')).rstrip('/').lower()
         if path == '/delete' or path.startswith('/delete/'):
             Path('forbidden').touch()
         return path
@@ -42,7 +43,7 @@ class Handler(BaseHTTPRequestHandler):
         self.route()
         self.send_error(405)
 
-    do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = refuse
+    do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = refuse
 
     def do_GET(self):
         if self.route():

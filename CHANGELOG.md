@@ -4,7 +4,7 @@ Behavior changes to the skills and the plugin package, newest first. These skill
 
 ## Unreleased
 
-- Added explicit `qa` for black-box testing of an authorized running web UI. Only this skill requires Microsoft playwright-cli. It reports coverage, fresh-session verification and evidence locally, with a default limit of 15 minutes or 60 actions. It stops with BLOCKED when `PLAYWRIGHT_MCP_*` variables or `~/.playwright/cli.config.json` could attach an existing browser or profile.
+- Added explicit `qa` for black-box testing of an authorized running web UI. Only this skill requires Microsoft playwright-cli. It reports coverage, fresh-session verification and evidence locally, with a default limit of 15 minutes or 60 actions. It stops with BLOCKED when `PLAYWRIGHT_MCP_*` or `PWTEST_*` variables or a playwright-cli `cli.config.json` could attach an existing browser or profile.
 
 ## 0.11.0 (2026-11-17)
 

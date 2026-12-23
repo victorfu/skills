@@ -4,20 +4,20 @@ From an empty private working directory inside the run, check `playwright-cli --
 
 ## Isolation preflight
 
-The CLI merges settings from outside the run, and those can point it at an existing browser or a persistent profile. An empty working directory does not exclude them. Before the first `open`, check both sources without printing a value or reading a file.
+The CLI merges settings from outside the run, and those can point it at an existing browser or a persistent profile. An empty working directory does not exclude them. Every new session reads them again, so before every `open`, in the shell and directory of that launch, check both sources without printing a value or reading a file.
 
 ```sh
 env | grep -oE '^(PLAYWRIGHT_MCP|PWTEST)_[A-Za-z0-9_]*'
 test -n "$HOME" && test ! -e "$HOME/.playwright/cli.config.json" && test ! -e .playwright/cli.config.json && echo isolated
 ```
 
-The first command must print nothing and the second must print `isolated`. Otherwise report BLOCKED, name the variable or file but never its value, and let the user clear it for the client shell. Do not unset, edit, read or work around it yourself. On Windows check the same variable prefixes and `%USERPROFILE%\.playwright\cli.config.json`. Never pass project configuration, scripts, a profile or a connection override. If isolation is uncertain, stop.
+The first command must print nothing (its exit status is then 1) and the second must print `isolated`. Otherwise report BLOCKED, name the variable or file but never its value, and let the user clear it for the client shell. Do not unset, edit, read or work around it yourself. On Windows check the same variable prefixes and `%USERPROFILE%\.playwright\cli.config.json`. Never pass project configuration, scripts, a profile or a connection override. If isolation is uncertain, stop.
 
 ## Sessions and commands
 
 If the executable is missing, suggest `npm install -g @playwright/cli@latest` and checking PATH in the client shell. For missing browser binaries check `playwright-cli install-browser --help` and suggest the appropriate install command to the user. Never install automatically. If shell, isolated launch, navigation, interaction or observation cannot work, report BLOCKED with the failing step and repair.
 
-These examples use 0.1.27. Sessions are grouped by workspace, the nearest parent directory that holds `.playwright`, and every directory without one shares a single machine-wide group. Run `playwright-cli list --all` first, choose a short random name that is not listed for each attempt and keep it on every command. Sessions this run did not open belong to someone else. Never send them a command or close them. Do not use `--persistent`, `--profile`, `--config`, `attach`, a personal browser, `close-all` or `kill-all`. Add `--headed` on open when a manual handoff is needed. Substitute only an authorized safe URL, current validated refs and a scope target that exists on the page (`main` here). Run individually and inspect each result before proceeding.
+These examples use 0.1.27. Sessions are grouped by workspace, the nearest parent directory that holds `.playwright`. Create an empty `.playwright` directory in the run directory so that this run is its own workspace, and launch only from its subdirectories. `playwright-cli list` there must show no session before the first open and none after teardown. Never run `list --all`: it probes every session on the machine and drops the registration of any it cannot reach. Choose a short random name for each attempt and keep it on every command. Sessions this run did not open belong to someone else. Never send them a command or close them. Do not use `--persistent`, `--profile`, `--config`, `attach`, a personal browser, `close-all` or `kill-all`. Add `--headed` on open when a manual handoff is needed. Substitute only an authorized safe URL, current validated refs, a scope target that exists on the page (`main` here), visible text for `find` as one quoted argument and the authorized input value. Run individually and inspect each result before proceeding.
 
 ```sh
 playwright-cli -s="$sid" open "$url"

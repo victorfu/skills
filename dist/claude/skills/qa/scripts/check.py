@@ -69,12 +69,14 @@ def choice(row, key, allowed, where):
 
 
 def moment(row, key):
+    # One spelling only, so every supported Python version judges a time the same way.
     value = text(row, key, 'coverage.json')
+    match = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)', value)
     try:
-        parsed = datetime.fromisoformat(value[:-1] + '+00:00' if value.endswith('Z') else value)
+        parsed = datetime.fromisoformat(match[1] + ('+00:00' if match[2] == 'Z' else match[2])) if match else None
     except ValueError:
         parsed = None
-    require(parsed and parsed.tzinfo, f'coverage.json {key} must be an ISO 8601 time with a timezone')
+    require(parsed, f'coverage.json {key} must be an ISO 8601 time with a timezone, like 2026-01-01T10:00:00+08:00')
     return parsed
 
 
@@ -84,11 +86,15 @@ def load(root, name):
         require(not repeated, f'{name} repeats the key {repeated[0] if repeated else ""}')
         return dict(items)
     try:
-        data = json.loads((root / name).read_text(encoding='utf-8'), object_pairs_hook=pairs)
+        data = json.loads((root / name).read_text(encoding='utf-8-sig'), object_pairs_hook=pairs)
     except OSError as error:
         raise Invalid(f'{name} cannot be read: {error.strerror}') from None
-    except (ValueError, RecursionError) as error:
-        raise Invalid(f'{name} is not UTF-8 JSON: {error}') from None
+    except UnicodeDecodeError:
+        raise Invalid(f'{name} is not UTF-8') from None
+    except json.JSONDecodeError as error:
+        raise Invalid(f'{name} is not valid JSON at line {error.lineno} column {error.colno}: {error.msg}') from None
+    except (ValueError, RecursionError):
+        raise Invalid(f'{name} is not valid JSON: a number is too long or the nesting too deep') from None
     require(isinstance(data, dict), f'{name} must hold a JSON object')
     return data
 
@@ -140,7 +146,8 @@ def quotations_removed(report):
     kept, fence, listed, blank, code = [], None, False, True, False
     for line in report.split('\n'):
         line = line.rstrip('\r')
-        marker = re.match(r'[ \t]*(`{3,}|~{3,})(.*)', line)
+        # A fence may sit inside a blockquote.
+        marker = re.match(r'(?:[ \t]*>)*[ \t]*(`{3,}|~{3,})(.*)', line)
         if fence:
             if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
                 fence = None
@@ -164,28 +171,43 @@ def quotations_removed(report):
             kept.append(line)
         blank = False
     text = '\n'.join(kept)
-    # A comment marker quoted in a code span does not open or close a comment.
+    # A comment marker quoted in a code span does not open or close a comment. An unclosed
+    # comment hides the rest of the page from a reader, so it hides it here too.
     masked = re.sub(SPAN, lambda match: 'x' * len(match[0]), text)
-    for match in reversed(list(re.finditer(r'(?s)<!--.*?-->', masked))):
+    for match in reversed(list(re.finditer(r'(?s)<!--.*?(?:-->|\Z)', masked))):
         text = text[:match.start()] + text[match.end():]
     return text
 
 
+INLINE = re.compile(r'(!?)\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+)'
+                    r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)""")
+TITLE = r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?"""
+
+
 def link_targets(prose):
-    """Relative targets of real links: inline, reference-style and HTML tags. Escaped text is inert."""
+    """Relative link targets as (shown, every). Shown ones are inline links a reader can see and
+    follow: an image, or a link with text. Definitions and HTML tags only count toward every."""
     prose = prose.replace('\\(', '%28').replace('\\)', '%29')
     prose = re.sub(r'\\\[[^\]\n]*\]', ' ', prose)
     prose = re.sub(r'\\[\\\[\]<>]', ' ', prose)
-    found = re.findall(r'\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+)'
-                       r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)""", prose)
-    found += re.findall(r'(?m)^ {0,3}\[(?!\^)[^\]\n]+\]:\s*(<[^<>\n]*>|\S+)', prose)
-    found += re.findall(r"""(?i)<[a-z][^<>]*?\s(?:src|href)\s*=\s*["']([^"'\n]+)["']""", prose)
-    targets = set()
-    for item in found:
-        target = unquote((item[1:-1] if item.startswith('<') else item).split('#')[0])
-        if target and not re.match(r'[a-zA-Z][a-zA-Z0-9+.-]*:', target):
-            targets.add(target.removeprefix('./'))
-    return targets
+    shown, hidden, pending = [], [], [prose]
+    while pending:
+        for image, label, target in INLINE.findall(pending.pop()):
+            (shown if image or label.strip() else hidden).append(target)
+            pending.append(label)  # an image inside the link text is a link of its own
+    hidden += re.findall(rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:\s*(<[^<>\n]*>|\S+){TITLE}\s*$', prose)
+    for double, single, bare in re.findall(
+            r"""(?i)<[a-z][^<>]*?\s(?:src|href)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"'<>]+))""", prose):
+        hidden.append(double or single or bare)
+
+    def relative(items):
+        targets = set()
+        for item in items:
+            target = unquote((item[1:-1] if item.startswith('<') else item).split('#')[0])
+            if target and not re.match(r'[a-zA-Z][a-zA-Z0-9+.-]*:', target):
+                targets.add(target.removeprefix('./'))
+        return targets
+    return relative(shown), relative(shown + hidden)
 
 
 def check_report(root, coverage, issues, scenarios, findings, counts, fraction, evidence, placeholders):
@@ -193,8 +215,10 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         report = (root / 'report.md').read_text(encoding='utf-8-sig')
     except FileNotFoundError:
         raise Invalid('report.md is missing') from None
-    except (OSError, ValueError) as error:
-        raise Invalid(f'report.md cannot be read as UTF-8: {error}') from None
+    except OSError as error:
+        raise Invalid(f'report.md cannot be read: {error.strerror}') from None
+    except ValueError:
+        raise Invalid('report.md is not UTF-8') from None
     # Code blocks and comments are never structure. Code spans stay on one line, so a stray
     # backtick cannot swallow a row, and they only matter for links and quoted placeholders.
     blocks = quotations_removed(report)
@@ -204,8 +228,9 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
     except RecursionError:
         raise Invalid('the JSON files are nested too deeply') from None
     for placeholder in sorted(placeholders):
-        # A token the page really showed is quoted in code or held by the JSON too.
-        require(placeholder not in prose or any(placeholder in value for value in quoted),
+        # A token the page really showed is quoted in code, or sits inside a longer JSON value.
+        require(placeholder not in prose
+                or any(placeholder in value and value.strip() != placeholder for value in quoted),
                 f'report.md still holds the template placeholder {placeholder}')
     require(mentions(coverage['run_id'], report), f'report.md does not mention the run ID {coverage["run_id"]}')
     lines = blocks.split('\n')
@@ -214,7 +239,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
     require(body and re.match(rf'[*_`]*{state}(?![A-Za-z0-9-])', body[0]),
             f'report.md summary line must start with the run status {state}')
 
-    tally = {status: re.compile(rf'(?<![A-Za-z0-9_/-]){re.escape(status)} (\d+)(?!{EDGE})') for status in STATUSES}
+    tally = {status: re.compile(rf'(?<![A-Za-z0-9_/-]){re.escape(status)}[*_`]*[ \t]*[:：]?[ \t]*[*_`]*(\d+)(?!{EDGE})') for status in STATUSES}
     tallies = [line for line in lines if all(pattern.search(line) for pattern in tally.values())]
     require(tallies, 'report.md needs a coverage line that states ' + ', '.join(f'{status} n' for status in STATUSES))
     fractions = 0
@@ -235,7 +260,9 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
     for number, line in enumerate(lines):
         if not line.lstrip().startswith('|') and len(re.findall(r'(?<!\\)\|', line)) < 4:
             continue  # neither a row with a leading pipe nor one wide enough to hold a status
-        plain = [cell.strip() for cell in re.split(r'(?<!\\)\|', line.strip().strip('|'))]
+        # Drop one outer pipe on each side. A second one is an empty cell and shifts the columns.
+        inner = re.sub(r'(?<!\\)\|$', '', line.strip().removeprefix('|'))
+        plain = [cell.strip() for cell in re.split(r'(?<!\\)\|', inner)]
         cells = [cell.strip('*_`') for cell in plain]
         key = plain[0] if plain[0] in scenarios else cells[0]
         if re.fullmatch(r'[ \t|:-]*-[ \t|:-]*', ''.join(lines[number + 1:number + 2])):
@@ -265,25 +292,36 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         if match and match[1] in findings:
             heads.setdefault(match[1], []).append(line)
     for key, issue in findings.items():
-        require(len(heads.get(key, ())) == 1, f'report.md needs exactly one heading that starts with the issue ID {key}')
+        # Sub-headings may start with the ID too. Exactly one heading states the verification.
+        titled = [line for line in heads.get(key, ())
+                  if re.match(rf' {{0,3}}#+\s+[*_`]*{re.escape(key)}[\W_]*(?:{"|".join(VERDICTS)})(?![A-Za-z0-9-])', line)]
+        require(len(titled) == 1,
+                f'report.md needs exactly one heading that starts with the issue ID {key} and its verification')
         verdict = issue['verification']
-        require(re.match(rf' {{0,3}}#+\s+[*_`]*{re.escape(key)}[\W_]*{verdict}(?![A-Za-z0-9-])', heads[key][0]),
+        require(re.match(rf' {{0,3}}#+\s+[*_`]*{re.escape(key)}[\W_]*{verdict}(?![A-Za-z0-9-])', titled[0]),
                 f'report.md heading for {key} must read "{key} · {verdict}" before the title')
 
-    targets = link_targets(prose)
+    shown, targets = link_targets(prose)
     for name in evidence:
-        require(name in targets, f'report.md does not link {name}')
+        require(name in shown, f'report.md does not link {name} with an inline image or a link that has text')
     for target in sorted(targets):
         inside(root, target, 'report.md link')
 
 
 def unreferenced(root, evidence):
-    """Files the run left behind that no artifact names. Whole trace trees count as referenced."""
+    """What the run left behind that neither JSON file lists as evidence. A linked trace keeps
+    its whole tree. A directory that cannot be read, or is a link, is listed with a slash."""
     keep = set(ARTIFACTS) | set(evidence)
     trees = tuple('/'.join(name.split('/')[:2]) + '/' for name in evidence
                   if name.startswith('traces/') and name.count('/') > 1)
     extra = []
-    for folder, _, names in os.walk(root):
+
+    def unreadable(error):
+        extra.append(Path(error.filename).relative_to(root).as_posix() + '/')
+    for folder, folders, names in os.walk(root, onerror=unreadable):
+        for name in folders:
+            if Path(folder, name).is_symlink():
+                extra.append(Path(folder, name).relative_to(root).as_posix() + '/')
         for name in names:
             relative = Path(folder, name).relative_to(root).as_posix()
             if relative not in keep and not relative.startswith(trees):
@@ -291,13 +329,13 @@ def unreferenced(root, evidence):
     return sorted(extra)
 
 
+def optional(row, key, where):
+    require(row[key] is None or isinstance(row[key], str) and row[key].strip(),
+            f'{where} {key} must be a non-blank string or null')
+
+
 def check(root, placeholders=(), sample_id=None):
-    try:
-        root = root.resolve()
-        found = root.is_dir()
-    except (OSError, ValueError, RuntimeError):
-        found = False
-    require(found, 'the run directory does not exist')
+    root = root.resolve()
     coverage, issues = load(root, 'coverage.json'), load(root, 'issues.json')
     fields(coverage, COVERAGE_FIELDS, 'coverage.json')
     fields(issues, ('schema_version', 'run_id', 'issues'), 'issues.json')
@@ -309,12 +347,16 @@ def check(root, placeholders=(), sample_id=None):
     choice(coverage, 'mode', MODES, 'coverage.json')
     text(coverage, 'target', 'coverage.json')
     text(coverage, 'stop_reason', 'coverage.json')
-    fields(coverage['scope'], ('includes', 'exclusions', 'origins', 'role'), 'scope')
+    scope = coverage['scope']
+    fields(scope, ('includes', 'exclusions', 'origins', 'role'), 'scope')
+    for name in ('includes', 'exclusions', 'origins'):
+        strings(scope, name, 'scope')
+    optional(scope, 'role', 'scope')
     environment, budget = coverage['environment'], coverage['budget']
     fields(environment, ('os', 'browser', 'cli_version'), 'environment')
+    for name in ('os', 'browser', 'cli_version'):
+        optional(environment, name, 'environment')
     version = environment['cli_version']
-    require(version is None or isinstance(version, str) and version.strip(),
-            'environment cli_version must be a non-blank string or null')
     fields(budget, (*BUDGET_NUMBERS, 'estimated'), 'budget')
     for name in BUDGET_NUMBERS:
         value = budget[name]
@@ -356,6 +398,9 @@ def check(root, placeholders=(), sample_id=None):
                     f'{where} is CONFIRMED without "observed" in both the initial and a fresh session')
         if verdict == 'REJECTED':
             require(counter and counter.strip(), f'{where} is REJECTED without counterevidence')
+            # A deviation seen twice is real. If only the expectation is in doubt it stays open.
+            require(not (seen[0] and any(seen[1:])),
+                    f'{where} is REJECTED although "observed" in the initial and a fresh session, use UNVERIFIED')
 
     counts = Counter()
     for key, scenario in scenarios.items():
@@ -426,7 +471,15 @@ def main(arguments):
               file=sys.stderr)
         return 2
     try:
-        print(json.dumps(check(Path(arguments[0]), placeholders, sample_id)))
+        root = Path(arguments[0])
+        found = bool(arguments[0]) and root.is_dir()
+    except (OSError, ValueError):
+        found = False
+    if not found:
+        print('check.py: RUN_DIRECTORY is not a directory. Usage: check.py RUN_DIRECTORY', file=sys.stderr)
+        return 2
+    try:
+        print(json.dumps(check(root, placeholders, sample_id)))
     except Invalid as error:
         print(f'Invalid QA output: {error}', file=sys.stderr)
         return 1

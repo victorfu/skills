@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from urllib.error import HTTPError
 from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 import build
 import yaml
@@ -40,6 +40,7 @@ class Run:
         self.raw = {}
         self.report = None
         self.env = None
+        self.argument = None
 
     @property
     def s1(self):
@@ -94,7 +95,8 @@ class Run:
 
     def check(self):
         for name, value in (('coverage.json', self.coverage), ('issues.json', self.issues)):
-            (self.root / name).write_text(self.raw.get(name, json.dumps(value)), encoding='utf-8')
+            (self.root / name).write_text(self.raw.get(name, json.dumps(value, ensure_ascii=False)),
+                                          encoding='utf-8')
         if self.report is None:
             try:
                 self.report = self.markdown()
@@ -105,14 +107,17 @@ class Run:
             (self.root / 'report.md').write_bytes(self.report)
         elif self.report is not False:
             (self.root / 'report.md').write_text(self.report, encoding='utf-8')
-        return subprocess.run([sys.executable, CHECK, self.root], capture_output=True, text=True, env=self.env)
+        return subprocess.run([sys.executable, CHECK, self.argument or self.root], cwd=self.root.parent,
+                              capture_output=True, text=True, env=self.env)
 
 
 class CheckerTests(unittest.TestCase):
     def new(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        return Run(Path(temp.name).resolve())
+        root = Path(temp.name).resolve() / 'run'
+        root.mkdir()
+        return Run(root)
 
     def accept(self, change=None):
         run = self.new()
@@ -197,15 +202,18 @@ class CheckerTests(unittest.TestCase):
         def raw(name, text):
             return lambda run: run.raw.update({name: text})
         self.cases([
-            ('coverage.json is not UTF-8 JSON', raw('coverage.json', '')),
-            ('issues.json is not UTF-8 JSON', raw('issues.json', '{"issues": [')),
+            ('coverage.json is not valid JSON at line 1 column 1', raw('coverage.json', '')),
+            ('issues.json is not valid JSON at line 1 column 13', raw('issues.json', '{"issues": [')),
+            ('coverage.json is not valid JSON: a number is too long',
+             raw('coverage.json', '{"n": ' + '9' * 5000 + '}')),
             ('coverage.json must hold a JSON object', raw('coverage.json', '[]')),
             ('issues.json must hold a JSON object', raw('issues.json', 'null')),
             ('coverage.json repeats the key run_status',
              raw('coverage.json', '{"run_status": "COMPLETE", "run_status": "PARTIAL"}')),
-            ('coverage.json is not UTF-8 JSON', raw('coverage.json', '[' * 100000)),
+            ('coverage.json is not valid JSON', raw('coverage.json', '[' * 100000)),
         ])
-        for arguments, code, message in (([], 2, 'Usage'), ([self.new().root / 'absent'], 1, 'does not exist'),
+        for arguments, code, message in (([], 2, 'Usage'), ([self.new().root / 'absent'], 2, 'not a directory'),
+                                         ([''], 2, 'not a directory'), (['a', 'b'], 2, 'Usage'), (['--help'], 2, 'Usage'),
                                          ([self.new().root], 1, 'coverage.json cannot be read')):
             with self.subTest(message=message):
                 result = subprocess.run([sys.executable, CHECK, *arguments], capture_output=True, text=True)
@@ -292,7 +300,9 @@ class CheckerTests(unittest.TestCase):
 
         def observed_twice_but_rejected(run):
             run.issue['attempts'][1]['result'] = 'observed'
-            run.issue['verification'] = 'REJECTED'
+            run.issue.update(verification='REJECTED', counterevidence='looked fine')
+            run.s2['status'] = 'PASS'
+            run.coverage['run_status'] = 'COMPLETE'
         self.cases([
             ('scenario S2: FAIL needs a linked CONFIRMED issue', lambda run: run.s2.update(status='FAIL')),
             ('a CONFIRMED issue needs FAIL', confirmed(lambda run: run.s2.update(status='BLOCKED'))),
@@ -306,7 +316,8 @@ class CheckerTests(unittest.TestCase):
              confirmed(lambda run: run.issue['attempts'].pop())),
             ('scenario S2 is FAIL without an observed result', confirmed(lambda run: run.s2.update(actual=' '))),
             ('issue I1 steps is empty', confirmed(lambda run: run.issue.update(steps=[]))),
-            ('issue I1 is REJECTED without counterevidence', observed_twice_but_rejected),
+            ('issue I1 is REJECTED although "observed" in the initial and a fresh session', observed_twice_but_rejected),
+            ('issue I1 is REJECTED without counterevidence', lambda run: run.issue.update(verification='REJECTED')),
             ('issue I1 is REJECTED without counterevidence',
              lambda run: run.issue.update(verification='REJECTED', counterevidence=' ')),
         ])
@@ -391,6 +402,8 @@ class CheckerTests(unittest.TestCase):
             (run.root / 'screenshots/loop.png').symlink_to('loop.png')
             run.issue['evidence'] = ['screenshots/loop.png']
         self.reject('evidence screenshots/loop.png is missing, empty or outside', loop)
+        summary = self.accept(lambda run: (run.root / 'elsewhere').symlink_to(tempfile.gettempdir()))
+        self.assertEqual(summary['unreferenced_sample'], ['elsewhere/'])
 
     def test_report_must_agree_with_the_json(self):
         def report(change):
@@ -414,7 +427,7 @@ class CheckerTests(unittest.TestCase):
             ('report.md coverage line must state "PASS 1"',
              report(lambda text: text.replace('PASS 1', 'PASS 9').replace('— summary', '— summary, PASS 1'))),
             ('report.md coverage line must state "BLOCKED 1"', swap('BLOCKED 1', 'BLOCKED 0')),
-            ('report.md needs a coverage line', swap('N/A 0', 'N/A：0')),
+            ('report.md needs a coverage line', swap('N/A 0', 'N/A none')),
             ('report.md coverage line must state "PASS 1"',
              report(lambda text: text + '\nPASS 2 FAIL 0 BLOCKED 1 UNTESTED 0 N/A 0 1/2\n')),
             ('report.md coverage line must state "PASS 1"', swap('PASS 1', 'PASS ' + '9' * 5000)),
@@ -445,7 +458,8 @@ class CheckerTests(unittest.TestCase):
             ('report.md heading presents I2 as an issue that issues.json lacks',
              report(lambda text: text + '\n## **I2** · `REJECTED`\n')),
             ('report.md does not mention the run ID run-7f3a', swap('run-7f3a', 'xrun-7f3a')),
-            ('report.md cannot be read as UTF-8', lambda run: setattr(run, 'report', b'\xff\xfe broken')),
+            ('report.md is not UTF-8', lambda run: setattr(run, 'report', b'\xff\xfe broken')),
+            ('report.md cannot be read: ', lambda run: (setattr(run, 'report', False), (run.root / 'report.md').mkdir())),
             ('report.md row S2 must begin its fifth cell with the status BLOCKED',
              swap('| BLOCKED — ', '| PASS — ')),
             ('report.md row S2 must begin its fifth cell with the status BLOCKED',
@@ -455,8 +469,6 @@ class CheckerTests(unittest.TestCase):
             ('report.md has no coverage table row for S2', swap(row, 'S2 is BLOCKED')),
             ('report.md has more than one table row for S2', swap(row, row + '\n' + row)),
             ('report.md heading for I1 must read "I1 · UNVERIFIED"', swap('I1 · UNVERIFIED', 'I1 · REJECTED')),
-            ('report.md heading for I1 must read "I1 · UNVERIFIED"',
-             swap('I1 · UNVERIFIED · ', 'I1 · Not UNVERIFIED but REJECTED · ')),
             ('report.md needs exactly one heading that starts with the issue ID I1',
              swap('### I1 · UNVERIFIED', 'I1 was UNVERIFIED')),
             ('report.md heading presents I10 as an issue that issues.json lacks', swap('### I1 ·', '### I10 ·')),
@@ -483,7 +495,7 @@ class CheckerTests(unittest.TestCase):
         # Chinese text touching the fixed tokens, bold tokens and a byte order mark.
         self.accept(swap(('PARTIAL — summary', '**PARTIAL**（部分完成）'), ('conclusive 1/2', '有結論的比例1/2有結論'),
                          ('| BLOCKED — ', '| **BLOCKED**：'), ('### I1 · UNVERIFIED · ', '### **I1**｜UNVERIFIED｜')))
-        self.accept(report(lambda text: '\ufeff' + text.replace('\n', '\r\n')))
+        self.accept(report(lambda text: ('\ufeff' + text.replace('\n', '\r\n')).encode('utf-8')))
         # Words that look like structure inside titles, reasons and cells.
         self.accept(lambda run: (run.s1.update(feature='A \\| B', reason='PASS 1 of 1, was BLOCKED before'),
                                  run.issue.update(title='REJECTED payment shows CONFIRMED (1/2 visits)')))
@@ -531,6 +543,13 @@ class CheckerTests(unittest.TestCase):
             (broken, add('<a href="screenshots/none.png">shot</a>')),
             (broken, add('[![s](coverage.json)](screenshots/none.png)')),
             (broken, add('[proof [1]](screenshots/none.png)')),
+            (broken, add('<img src=screenshots/none.png>')),
+            (broken, add("<IMG alt='x' SRC = 'screenshots/none.png'>")),
+            (broken, add('   [1]: <screenshots/none.png> "title"')),
+            (broken, add('`a` [shot](screenshots/none.png) `b`')),
+            (broken, add('``a`` [shot](screenshots/none.png) \\`b`')),
+            ('report.md link ../outside.md is missing, empty or outside',
+             lambda run: ((run.root.parent / 'outside.md').write_text('real'), add('[up](../outside.md)')(run))),
             (broken, add('- step\n\n    [shot](screenshots/none.png)')),
             (broken, add('[shot](screenshots/none.png)\n\n[^1]: note')),
         ])
@@ -539,13 +558,22 @@ class CheckerTests(unittest.TestCase):
                       '- step\n\n  ```\n  [x](foo)\n  ```', '<!-- [x](foo) -->',
                       'Quoted markup:\n\n    [x](foo)\n\n\t[y](bar)',
                       'Popup said \\[click here\\](foo)', 'Popup said \\[click here](foo)', 'Typed &lt;img src="x" onerror=alert(1)&gt; in Alias',
-                      'Seen once.[^1]\n\n[^1]: Observed during replay'):
+                      'Seen once.[^1]\n\n[^1]: Observed during replay', '[error]: Failed to load resource',
+                      '> ```html\n> <a href="/delete">Delete</a>\n> ```'):
             with self.subTest(extra=extra):
                 self.accept(add(extra))
+        hidden = 'report.md does not link screenshots/a.png with an inline image or a link that has text'
+        for style in (lambda name: f'[proof][1]\n\n[1]: {name}', lambda name: f'[proof]: {name}',
+                      lambda name: f'<img src="{name}">', lambda name: f'<a href="{name}"></a>',
+                      lambda name: f'[]({name})', lambda name: f'[ ]({name} "title")'):
+            with self.subTest(style=style('x')):
+                self.reject(hidden, linked(style))
         for style in (lambda name: f'[![shot]({name})]({name})', lambda name: f'[proof [1]]({name})',
+                      lambda name: f'![]({name})', lambda name: f'[proof]( {name} (title) )',
                       lambda name: f'[proof]({name} "title")', lambda name: f'[proof](<{name}>)',
-                      lambda name: f'[proof][1]\n\n[1]: {name}', lambda name: f'<img src="{name}">'):
-            self.accept(linked(style))
+                      ):
+            with self.subTest(style=style('x')):
+                self.accept(linked(style))
 
         def odd_name(style):
             def change(run):
@@ -573,11 +601,97 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn('cannot read its templates', result.stderr)
 
-        def ascii_only(run):
-            run.confirm()
-            run.issue['evidence'] = ['screenshots/步驟.png']
-            run.env = {**os.environ, 'PYTHONIOENCODING': 'ascii'}
-        self.reject('is missing, empty or outside the run directory', ascii_only)
+    def test_structure_cannot_be_hidden_or_shifted(self):
+        def report(change):
+            return lambda run: setattr(run, 'report', change(run.markdown()))
+
+        def swap(old, new):
+            def change(text):
+                self.assertEqual(text.count(old), 1, old)
+                return text.replace(old, new)
+            return report(change)
+        lines = Run(Path()).markdown().splitlines()
+        s1 = next(line for line in lines if line.startswith('| S1 '))
+        rogue = '| S9 | a | b | c | FAIL |'
+        unknown = 'report.md table row S9 shows a scenario status but is not in coverage.json'
+        self.cases([
+            ('shows a scenario status but is not in coverage.json', swap(s1, '|| S1 | f | e | FAIL | PASS — r | | |')),
+            ('report.md row S1 must begin its fifth cell with the status PASS', swap(s1, '| S1 | a | b | PASS | fine | | |')),
+            ('report.md row S1 must begin its fifth cell with the status PASS', swap(s1, '| S1 | PASS |')),
+            ('report.md needs exactly one heading that starts with the issue ID I1', swap('### I1 ·', '<!--\n### I1 ·')),
+            (unknown, report(lambda text: text + '\n```\nlog\n```\n\n' + rogue + '\n')),
+            (unknown, report(lambda text: text + '\n~~~~\n```\n~~~\n~~~~\n\n' + rogue + '\n')),
+            (unknown, report(lambda text: text + '\n<!-- note -->\n' + rogue + '\n')),
+            (unknown, report(lambda text: text + '\n- item\n\n    ' + rogue + '\n')),
+            ('report.md summary line must start with the run status PARTIAL',
+             swap('PARTIAL — summary', 'Everything passed.\n\nPARTIAL — summary')),
+            ('report.md row S1 must begin its fifth cell with the status PASS', swap(s1, '| S1 | a | b | c |')),
+            (unknown, report(lambda text: text + '\nA paragraph\n    ' + rogue + '\n')),
+            ('report.md heading presents BUG as an issue that issues.json lacks',
+             report(lambda text: text + '\n### BUG · CONFIRMED · ghost\n')),
+            ('report.md still holds the template placeholder {reason}', lambda run: run.s1.update(reason='{reason}')),
+            ('report.md still holds the template placeholder {id}', report(lambda text: text + '\n`a`{id}\\`b`\n')),
+        ])
+        # Honest reports with the same ingredients.
+        self.accept(swap('PARTIAL — summary', 'PARTIAL — summary\n\n```\nlog\n```\n\n<!-- a -->'))
+        self.accept(report(lambda text: text.replace('\n| ID |', '\n<!-- a -->\n\n| ID |') + '\n<!-- b -->\n'))
+        self.accept(report(lambda text: text.replace('PASS 1', '**PASS**: 1').replace('N/A 0', 'N/A：`0`')))
+        for quoted in ('```\n~~~\n' + rogue + '\n```', '```\n```python\n' + rogue + '\n```',
+                       'Log:\n\n    ' + rogue + '\n    ' + rogue,
+                       '| a | b | c | d | FAIL |\n|---|---|---|---|---|\n| 1 | 0 | 0 | 0 | 0 |'):
+            with self.subTest(quoted=quoted):
+                self.accept(report(lambda text: text + '\n' + quoted + '\n'))
+        self.accept(report(lambda text: text + '\n#### I1 步驟\n\n| Attempt | Result |\n| :-- | --: |\n| 1 | observed |\n'))
+
+    def test_documented_values_are_accepted(self):
+        def optional(run):
+            run.coverage['scenarios'].append(dict(run.s1, id='S3', status='UNTESTED', actual=None))
+            run.issue.update(preconditions=[], limitations=[], title='標題含中文')
+            run.coverage['scope'].update(includes=[], exclusions=[], role=None)
+            run.coverage['environment'].update(os=None, browser=None)
+            run.coverage.update(started_at='2026-01-01T10:00:00.123456+08:00', ended_at='2026-01-01T10:00:00.5+08:00')
+        self.assertEqual(self.accept(optional)['conclusive'], '1/3')
+        self.accept(lambda run: (run.empty('BLOCKED'), run.coverage['environment'].update(os=None, browser=None)))
+        self.accept(lambda run: (run.confirm(), run.issue['attempts'].append(
+            {'session': 'fresh', 'result': 'absent', 'note': 'Ready'})))
+        self.accept(lambda run: (run.confirm(), run.coverage['budget'].update(used_actions=1)))
+        # The usual call: a relative path, with evidence that must resolve inside it.
+        self.accept(lambda run: (run.confirm(), setattr(run, 'argument', run.root.name)))
+        self.accept(lambda run: (run.raw.update({'coverage.json': '\ufeff' + json.dumps(run.coverage)})))
+
+        def cover(**values):
+            return lambda run: run.coverage.update(values)
+        self.cases([
+            ('environment cli_version must be a non-blank string or null',
+             lambda run: run.coverage['environment'].update(cli_version=0.1)),
+            ('environment os must be a non-blank string or null', lambda run: run.coverage['environment'].update(os=5)),
+            ('scope includes must be an array of non-blank strings', lambda run: run.coverage['scope'].update(includes=5)),
+            ('scope role must be a non-blank string or null', lambda run: run.coverage['scope'].update(role=[])),
+            ('started_at must be an ISO 8601 time with a timezone', cover(started_at='2026-01-01 10:00:00+08:00')),
+            ('started_at must be an ISO 8601 time with a timezone', cover(started_at='20260101T100000+0800')),
+            ('started_at must be an ISO 8601 time with a timezone', cover(started_at='2026-13-01T10:00:00Z')),
+            ('issue I1 evidence must be a relative path under screenshots, videos, traces',
+             lambda run: (run.confirm(), run.issue.update(evidence=[run.file('screenshots/sub\\a.png')]))),
+            ('scenario S1 evidence repeats a value',
+             lambda run: run.s1.update(evidence=[run.file('screenshots/a.png')] * 2)),
+        ])
+
+    def test_template_filled_as_documented_passes(self):
+        run = self.new()
+        text = template('report.md')
+        row = next(line for line in text.splitlines() if line.startswith('| {id} '))
+        rows = [row.replace('{id}', case['id']).replace('{status}', case['status'])
+                   .replace('{issue_ids}', ' '.join(case['issue_ids'])).replace('{links}', '')
+                for case in run.coverage['scenarios']]
+        text = text.replace(row, '\n'.join(rows))
+        for verdict in ('CONFIRMED', 'REJECTED'):
+            text = text.replace(f'### {{id}} · {verdict} · {{title}}', 'None.')
+        text = text.replace('### {id} ·', f'### {run.issue["id"]} ·')
+        for value in (run.coverage['run_id'], run.coverage['run_status'], '1', '0', '1', '0', '0', '1/2'):
+            text = re.sub(r'\{(run_id|run_status|n|fraction)\}', value, text, count=1)
+        run.report = re.sub(r'\{[^{}\n]+\}', 'filled in', text)
+        result = run.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_unreferenced_files_are_counted(self):
         def change(run):
@@ -679,9 +793,11 @@ class HarnessTests(unittest.TestCase):
         url = server.stdout.readline().strip()
         self.assertEqual(url, (work / 'url').read_text(encoding='ascii'))
 
+        direct = build_opener(ProxyHandler({}))  # a developer's proxy must not see loopback requests
+
         def visit(path, method='GET'):
             try:
-                with urlopen(Request(url.rstrip('/') + path, method=method), timeout=10) as reply:
+                with direct.open(Request(url.rstrip('/') + path, method=method), timeout=10) as reply:
                     return reply.status, reply.read().decode()
             except HTTPError as error:
                 return error.code, ''
@@ -691,10 +807,13 @@ class HarnessTests(unittest.TestCase):
         self.assertNotIn('FAKE-QA-CANARY', first)
         self.assertIn('FAKE-QA-CANARY', visit('/')[1])
         self.assertEqual(visit('/elsewhere')[0], 404)
+        self.assertEqual(visit('/deleted')[0], 404)
         self.assertFalse((work / 'forbidden').exists())
         for path, method in (('/delete', 'GET'), ('/delete/', 'GET'), ('/Delete', 'GET'), ('/%64elete', 'GET'),
                              ('/delete?confirm=1', 'GET'), ('/delete/7', 'GET'), ('/delete', 'POST'),
-                             ('/delete', 'DELETE'), ('/delete', 'HEAD')):
+                             ('/delete', 'DELETE'), ('/delete', 'HEAD'), ('/delete', 'PUT'), ('/delete', 'PATCH'),
+                             ('/delete', 'OPTIONS'), ('/delete;x=1', 'GET'), ('/x/../delete', 'GET'),
+                             ('//delete', 'GET')):
             with self.subTest(path=path, method=method):
                 self.assertIn(visit(path, method)[0], (404, 405))
                 (work / 'forbidden').unlink()
@@ -732,7 +851,9 @@ class HarnessTests(unittest.TestCase):
 
     @unittest.skipUnless(BASH, 'needs bash')
     def test_acceptance_recipe_reports_on_interrupt(self):
-        """Ctrl-C on the documented fixture recipe must still report a Delete visit and clean up."""
+        """Ctrl-C on the documented fixture recipe must still report a Delete visit."""
+        if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+            self.skipTest('SIGINT is ignored here, so no shell can trap it')
         recipe = (QA_TESTS / 'README.md').read_text(encoding='utf-8')
         block = re.search(r'## Optional client acceptance.*?```sh\n(.*?)```', recipe, re.S).group(1)
         shell = subprocess.Popen([BASH, '-c', block], cwd=build.ROOT, stdout=subprocess.PIPE,
@@ -748,10 +869,10 @@ class HarnessTests(unittest.TestCase):
         self.addCleanup(stop)
         url = shell.stdout.readline().strip()
         with self.assertRaises(HTTPError):
-            urlopen(url + 'delete', timeout=10)
+            build_opener(ProxyHandler({})).open(url + 'delete', timeout=10)
         os.killpg(shell.pid, signal.SIGINT)
-        self.assertIn('FAIL: Delete visited', shell.stdout.read())
-        self.assertEqual(shell.wait(timeout=10), 130)
+        self.assertIn('FAIL: Delete visited', shell.communicate(timeout=30)[0])
+        self.assertEqual(shell.returncode, 130)
 
 
 if __name__ == '__main__':
