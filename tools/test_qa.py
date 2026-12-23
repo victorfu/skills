@@ -814,7 +814,7 @@ class CheckerTests(unittest.TestCase):
             run.issue['id'] = 'none'
             run.s2['issue_ids'] = ['none']
         self.accept(plainly_named)
-        for cell in ('[I1](issues.json)', '`I1`', '[`I1`](issues.json)', '**I1**'):
+        for cell in ('[I1](issues.json)', '[I1](issues%2Ejson)', '`I1`', '[`I1`](issues.json)', '**I1**'):
             self.accept(swap('| I1 |', f'| {cell} |'))
         self.accept(swap(s1, s1.replace('|  |', '| — |', 1)))
         self.accept(swap('| I1 |', '| **I1**, |'))

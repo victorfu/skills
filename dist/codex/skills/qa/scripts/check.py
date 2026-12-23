@@ -406,7 +406,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         cell = ''.join(listed[key][5:6])
         named = []
         for entry in filter(None, re.split(r'[\s,;，、]+', cell)):
-            entry = re.sub(r'^\[([^\[\]]+)\]\([\w./#-]+\)$', r'\1', entry)
+            entry = re.sub(r'^\[([^\[\]]+)\]\((?:[\w./#-]|%[0-9A-Fa-f]{2})+\)$', r'\1', entry)
             named.append(re.sub(r'^(\*\*|\*|`)([\w-]+)\1$', r'\2', entry))
         if not scenario['issue_ids'] and cell in ('-', '–', '—', 'none', 'None', '無', '无'):
             named = []
