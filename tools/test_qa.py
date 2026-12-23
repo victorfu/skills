@@ -528,11 +528,12 @@ class CheckerTests(unittest.TestCase):
         def linked(style):
             return lambda run: (run.confirm(), setattr(run, 'report', run.markdown(style)))
         broken = 'report.md link screenshots/none.png is missing, empty or outside'
+        defined = 'reads as a link definition (quote such text in a code span), and its target screenshots/none.png'
         self.cases([
             (broken, add('[shot](screenshots/none.png)')),
             (broken, add('[shot](screenshots/none.png "title")')),
             (broken, add("[shot](<screenshots/none.png> 'title')")),
-            (broken, add('[shot][1]\n\n[1]: screenshots/none.png')),
+            (defined, add('[shot][1]\n\n[1]: screenshots/none.png')),
             (broken, add('<img src="screenshots/none.png">')),
             (broken, add('[shot](./screenshots/none.png#top)')),
             ('report.md link screenshots/no ne.png is missing', add('[shot](<screenshots/no ne.png>)')),
@@ -545,7 +546,11 @@ class CheckerTests(unittest.TestCase):
             (broken, add('[proof [1]](screenshots/none.png)')),
             (broken, add('<img src=screenshots/none.png>')),
             (broken, add("<IMG alt='x' SRC = 'screenshots/none.png'>")),
-            (broken, add('   [1]: <screenshots/none.png> "title"')),
+            (defined, add('   [1]: <screenshots/none.png> "title"')),
+            ('reads as a link definition (quote such text in a code span), and its target Failed is missing',
+             add('[error]: Failed')),
+            (broken, add('[`shot`](screenshots/none.png)')),
+            (broken, add('[a shot\nover two lines](screenshots/none.png)')),
             (broken, add('`a` [shot](screenshots/none.png) `b`')),
             (broken, add('``a`` [shot](screenshots/none.png) \\`b`')),
             ('report.md link ../outside.md is missing, empty or outside',
@@ -565,11 +570,15 @@ class CheckerTests(unittest.TestCase):
         hidden = 'report.md does not link screenshots/a.png with an inline image or a link that has text'
         for style in (lambda name: f'[proof][1]\n\n[1]: {name}', lambda name: f'[proof]: {name}',
                       lambda name: f'<img src="{name}">', lambda name: f'<a href="{name}"></a>',
-                      lambda name: f'[]({name})', lambda name: f'[ ]({name} "title")'):
+                      lambda name: f'[]({name})', lambda name: f'[ ]({name} "title")',
+                      lambda name: f'[x]: coverage.json "[proof]({name})"',
+                      lambda name: f'`code\n[proof]({name})\nmore`', lambda name: f'`[proof]({name})`'):
             with self.subTest(style=style('x')):
                 self.reject(hidden, linked(style))
         for style in (lambda name: f'[![shot]({name})]({name})', lambda name: f'[proof [1]]({name})',
-                      lambda name: f'![]({name})', lambda name: f'[proof]( {name} (title) )',
+                      lambda name: f'![]({name})', lambda name: f'[`{name}`]({name})',
+                      lambda name: f'[\\[proof\\]]({name})', lambda name: f'[the proof\nof it]({name})',
+                      lambda name: f'A stray <!-- marker, then [proof]({name})', lambda name: f'[proof]( {name} (title) )',
                       lambda name: f'[proof]({name} "title")', lambda name: f'[proof](<{name}>)',
                       ):
             with self.subTest(style=style('x')):
@@ -627,6 +636,12 @@ class CheckerTests(unittest.TestCase):
              swap('PARTIAL — summary', 'Everything passed.\n\nPARTIAL — summary')),
             ('report.md row S1 must begin its fifth cell with the status PASS', swap(s1, '| S1 | a | b | c |')),
             (unknown, report(lambda text: text + '\nA paragraph\n    ' + rogue + '\n')),
+            (unknown, report(lambda text: text + '\nThe source leaks <!-- TODO\n\n' + rogue + '\n')),
+            (unknown, report(lambda text: text + '\n```\n> ```\n```\n\n' + rogue + '\n\n```\n')),
+            ('report.md row S1 must begin its fifth cell with the status PASS',
+             swap(s1, '| S1 | a <!-- | --> | b | FAIL | PASS — ok | | |')),
+            ('report.md needs exactly one heading that starts with the issue ID I1',
+             swap('### I1 ·', '    ```\n<!--\n\n    ```\n\n### I1 ·')),
             ('report.md heading presents BUG as an issue that issues.json lacks',
              report(lambda text: text + '\n### BUG · CONFIRMED · ghost\n')),
             ('report.md still holds the template placeholder {reason}', lambda run: run.s1.update(reason='{reason}')),
@@ -670,6 +685,9 @@ class CheckerTests(unittest.TestCase):
             ('started_at must be an ISO 8601 time with a timezone', cover(started_at='2026-01-01 10:00:00+08:00')),
             ('started_at must be an ISO 8601 time with a timezone', cover(started_at='20260101T100000+0800')),
             ('started_at must be an ISO 8601 time with a timezone', cover(started_at='2026-13-01T10:00:00Z')),
+            ('ended_at must be an ISO 8601 time with a timezone', cover(ended_at='2026-01-01T24:00:00Z')),
+            ('scope exclusions must be an array of non-blank strings',
+             lambda run: run.coverage['scope'].update(exclusions=None)),
             ('issue I1 evidence must be a relative path under screenshots, videos, traces',
              lambda run: (run.confirm(), run.issue.update(evidence=[run.file('screenshots/sub\\a.png')]))),
             ('scenario S1 evidence repeats a value',

@@ -19,8 +19,9 @@ isolated() {
     echo 'BLOCKED: HOME is not set, so the global CLI configuration cannot be ruled out.' >&2
     exit 126
   fi
-  if [ -e "$HOME/.playwright/cli.config.json" ] || [ -e .playwright/cli.config.json ]; then
-    echo 'BLOCKED: a cli.config.json under ~/.playwright or ./.playwright applies to new sessions. Move it aside.' >&2
+  # Launches happen in a new directory of this script, so only the global file can apply.
+  if [ -e "$HOME/.playwright/cli.config.json" ]; then
+    echo 'BLOCKED: ~/.playwright/cli.config.json applies to every session. Move it aside for this run.' >&2
     exit 126
   fi
 }
@@ -68,18 +69,15 @@ mkdir screenshots videos
 ref() {
   sed -n "s/.*$1.*\[ref=\([a-z0-9]*\)\].*/\1/p" "$2" | head -n 1
 }
-# An empty .playwright makes this directory its own workspace, so list sees only this run.
-# list --all would probe every session on the machine and drop any it cannot reach.
+# An empty .playwright makes this directory its own workspace, so session names cannot collide
+# with another project's. Never call list: it probes every registered browser on the machine
+# and drops any it cannot reach.
 mkdir .playwright
-playwright-cli list >sessions
-cat sessions
-if grep -q 'status:' sessions; then fail 'the private workspace already lists a session'; fi
 for round in first fresh; do
   session="qa-$$-$RANDOM-$round"
   cli=(playwright-cli -s="$session")
   isolated
   "${cli[@]}" open "$url"
-  playwright-cli list | grep -q "$session" || fail 'the session is not in the private workspace'
   "${cli[@]}" snapshot main --raw >base
   cat base
   grep -q 'New visitor' base || fail "$round session did not start with fresh storage"

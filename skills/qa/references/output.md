@@ -6,7 +6,7 @@ For a static defect capture the affected area and describe its location. For int
 
 ## Files
 
-Write UTF-8 JSON objects with `schema_version` "1.0" and the same unique `run_id`, never the sample's. Keep every key in the templates and use empty arrays for absent lists. Only these may be null: the values inside `environment` and `scope`, whose keys stay, a scenario's `actual` when nothing was observed and an issue's `counterevidence`. Sanitize every value including URLs (omit credentials, query, fragment and identifying path segments). For a blocked preflight keep the same keys with the real target, mode, times and budget limits, zero usage if no browser ran, a precise stop reason and empty lists where nothing was identified. The examples illustrate a partial run with no retained attachments.
+Write UTF-8 JSON objects with `schema_version` "1.0" and the same unique `run_id`, never the sample's. Keep every key in the templates and use empty arrays for absent lists. Only these may be null: the values inside `environment` and `scope.role`, whose keys stay, a scenario's `actual` when nothing was observed and an issue's `counterevidence`. Sanitize every value including URLs (omit credentials, query, fragment and identifying path segments). For a blocked preflight keep the same keys with the real target, mode, times and budget limits, zero usage if no browser ran, a precise stop reason and empty lists where nothing was identified. The examples illustrate a partial run with no retained attachments.
 
 These fixed values stay in English, spelled exactly, whatever the report language.
 
