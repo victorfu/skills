@@ -71,7 +71,7 @@ def choice(row, key, allowed, where):
 def moment(row, key):
     # One spelling only, so every supported Python version judges a time the same way.
     value = text(row, key, 'coverage.json')
-    match = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)', value)
+    match = re.fullmatch(r'(\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(?:\.\d{1,6})?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)', value)
     try:
         parsed = datetime.fromisoformat(match[1] + ('+00:00' if match[2] == 'Z' else match[2])) if match else None
     except ValueError:
@@ -146,58 +146,68 @@ def quotations_removed(report):
     kept, fence, listed, blank, code = [], None, False, True, False
     for line in report.split('\n'):
         line = line.rstrip('\r')
-        # A fence may sit inside a blockquote.
-        marker = re.match(r'(?:[ \t]*>)*[ \t]*(`{3,}|~{3,})(.*)', line)
+        indented = re.match(r' {4}|\t', line)
+        # A fence may sit inside a blockquote, and only a list item lets it sit deeper than three spaces.
+        marker = re.match(r'((?:[ \t]*>)*)[ \t]*(`{3,}|~{3,})(.*)', line)
         if fence:
-            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+            if (marker and bool(marker[1]) == fence[1] and marker[2][0] == fence[0][0]
+                    and len(marker[2]) >= len(fence[0]) and not marker[3].strip()):
                 fence = None
-            kept.append('')
-        elif marker and not (marker[1][0] == '`' and '`' in marker[2]):
-            # A backtick fence cannot carry backticks after it. That line is a code span.
-            fence = marker[1]
             kept.append('')
         elif not line.strip():
             blank = True
             kept.append('')
             continue
-        elif re.match(r' {4}|\t', line) and not listed and (blank or code):
+        elif indented and not listed and (blank or code):
             # Indented code starts after a blank line. Under a list item it is a continuation.
             code = True
             kept.append('')
+        elif marker and (listed or not indented) and not (marker[2][0] == '`' and '`' in marker[3]):
+            # A backtick fence cannot carry backticks after it. That line is a code span.
+            fence = (marker[2], bool(marker[1]))
+            kept.append('')
         else:
             code = False
-            if not re.match(r' {4}|\t', line):
+            if not indented:
                 listed = bool(re.match(r' {0,3}(?:[-*+]|\d+[.)])\s', line))
             kept.append(line)
         blank = False
     text = '\n'.join(kept)
     # A comment marker quoted in a code span does not open or close a comment. An unclosed
-    # comment hides the rest of the page from a reader, so it hides it here too.
+    # comment at the start of a line hides the rest of the page. Elsewhere it is plain text.
     masked = re.sub(SPAN, lambda match: 'x' * len(match[0]), text)
-    for match in reversed(list(re.finditer(r'(?s)<!--.*?(?:-->|\Z)', masked))):
+    for match in reversed(list(re.finditer(r'(?s)<!--.*?-->|(?m:^ {0,3})<!--.*\Z', masked))):
+        start = text.rfind('\n', 0, match.start()) + 1
+        end = text.find('\n', match.end())
+        around = text[start:match.start()] + text[match.end():end if end >= 0 else len(text)]
+        if '\n' not in match[0] and '|' in match[0] and '|' in around:
+            continue  # a table splits cells at this pipe before it sees the comment, so keep it
         text = text[:match.start()] + text[match.end():]
     return text
 
 
-INLINE = re.compile(r'(!?)\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+)'
-                    r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)""")
+LABEL = r'((?:[^\[\]\n]|\n(?![ \t]*\n)|\[[^\[\]\n]*\])*)'
 TITLE = r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?"""
+INLINE = re.compile(rf'(!?)\[{LABEL}\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){TITLE}\s*\)')
+DEFINITION = rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:[ \t]*(<[^<>\n]*>|\S+){TITLE}[ \t]*$'
 
 
-def link_targets(prose):
-    """Relative link targets as (shown, every). Shown ones are inline links a reader can see and
-    follow: an image, or a link with text. Definitions and HTML tags only count toward every."""
-    prose = prose.replace('\\(', '%28').replace('\\)', '%29')
-    prose = re.sub(r'\\\[[^\]\n]*\]', ' ', prose)
-    prose = re.sub(r'\\[\\\[\]<>]', ' ', prose)
-    shown, hidden, pending = [], [], [prose]
+def link_targets(blocks):
+    """Relative link targets as (shown, defined, every). Shown ones are inline links a reader
+    can see and follow: an image, or a link with text. Definitions and HTML tags are not."""
+    # Code spans become a letter, so one can be link text but cannot hold a link. A span may
+    # run over lines inside a paragraph. Escaped brackets cannot open or close a link.
+    text = re.sub(r'(?s)(?<!\\)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)', 'x', blocks)
+    text = text.replace('\\(', '%28').replace('\\)', '%29')
+    text = re.sub(r'\\[\\\[\]<>]', 'x', text)
+    defined = re.findall(DEFINITION, text)
+    shown, hidden, pending = [], [], [re.sub(DEFINITION, '', text)]
     while pending:
         for image, label, target in INLINE.findall(pending.pop()):
             (shown if image or label.strip() else hidden).append(target)
             pending.append(label)  # an image inside the link text is a link of its own
-    hidden += re.findall(rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:\s*(<[^<>\n]*>|\S+){TITLE}\s*$', prose)
     for double, single, bare in re.findall(
-            r"""(?i)<[a-z][^<>]*?\s(?:src|href)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"'<>]+))""", prose):
+            r"""(?i)<[a-z][^<>]*?\s(?:src|href)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"'<>]+))""", text):
         hidden.append(double or single or bare)
 
     def relative(items):
@@ -207,7 +217,7 @@ def link_targets(prose):
             if target and not re.match(r'[a-zA-Z][a-zA-Z0-9+.-]*:', target):
                 targets.add(target.removeprefix('./'))
         return targets
-    return relative(shown), relative(shown + hidden)
+    return relative(shown), relative(defined), relative(shown + hidden + defined)
 
 
 def check_report(root, coverage, issues, scenarios, findings, counts, fraction, evidence, placeholders):
@@ -301,11 +311,13 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         require(re.match(rf' {{0,3}}#+\s+[*_`]*{re.escape(key)}[\W_]*{verdict}(?![A-Za-z0-9-])', titled[0]),
                 f'report.md heading for {key} must read "{key} · {verdict}" before the title')
 
-    shown, targets = link_targets(prose)
+    shown, defined, targets = link_targets(blocks)
     for name in evidence:
         require(name in shown, f'report.md does not link {name} with an inline image or a link that has text')
     for target in sorted(targets):
-        inside(root, target, 'report.md link')
+        # A line such as "[error]: Failed" is a link definition and renders as nothing.
+        inside(root, target, 'report.md link' if target in shown or target not in defined else
+               'report.md has a line that reads as a link definition (quote such text in a code span), and its target')
 
 
 def unreferenced(root, evidence):
