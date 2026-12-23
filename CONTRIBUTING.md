@@ -11,6 +11,8 @@ release.json                       Version and plugin metadata (name is the plug
 assets/icon.svg                    Source for the Codex plugin icon; icon.png (512) and logo.png (1024) are exported from it
 tools/build.py                     Generates dist/ and both marketplaces; --check compares without writing
 tools/test_build.py                Packaging regression tests (run in a temporary directory)
+tools/test_qa.py                   Offline tests for the qa package and its output checker
+tests/qa/                          Synthetic fixture, opt-in playwright-cli smoke test and acceptance steps for qa (not packaged, not run in CI)
 tools/run_evals.py                 Runs evals/ against dist/claude with `claude plugin eval` (costs tokens)
 evals/<case>/                      Behavior eval cases (prompt.md + graders/, or case.yaml + scaffold.sh)
 evals/_fixtures/                   Fixture project and issue exports the scaffolds copy in
@@ -70,7 +72,7 @@ claude plugin validate .claude-plugin/marketplace.json --strict
 .venv/bin/python tools/run_evals.py --case 'audit-*' --ablation none --runs 4 --max-cost-usd 3
 ```
 
-`run_evals.py` refuses to run when `dist/` is stale, assembles `dist/claude` and `evals/` in a temporary directory so nothing from `evals/` ships, and copies reports to `evals/results/` (gitignored). Each run is a real model call on your account (about $0.15 per run; the 12 cases at 3 runs each cost about $5.60), so evals run by hand and not in CI.
+`run_evals.py` refuses to run when `dist/` is stale, assembles `dist/claude` and `evals/` in a temporary directory so nothing from `evals/` ships, and copies reports to `evals/results/` (gitignored). Each run is a real model call on your account (about $0.15 per run; the 16 cases at 3 runs each cost about $7), so evals run by hand and not in CI.
 
 Rules for cases:
 

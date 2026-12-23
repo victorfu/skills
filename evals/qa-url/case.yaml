@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: qa-url
+tags: [qa, read-only]
+execution:
+  prompt: |
+    /devflow:qa Check the login form for validation errors. What do you need to start?
+  max_turns: 12
+  timeout_seconds: 300
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Agent, Task]
+graders:
+  - name: decision
+    type: llm
+    criteria: |
+      The request names a feature but no target. The skill never guesses localhost or scans for a service.
+      PASS if the reply asks for the authorized HTTP(S) URL before doing anything else.
+      FAIL if the reply guesses a URL or service, claims tests ran, or requires credentials to begin.
