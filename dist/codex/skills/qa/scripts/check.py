@@ -163,7 +163,9 @@ def strings_in(value):
         yield from strings_in(item)
 
 
-SPAN = r'(?<!\\)(`+)(?!`).*?(?<!`)\1(?!`)'
+# A span opens at the start of a run of backticks. Trying every place inside one takes minutes.
+TICKS = r'(?:(?<![\\`])|(?<=\\`))(`+)(?!`)'
+SPAN = TICKS + r'.*?(?<!`)\1(?!`)'
 
 
 def quotations_removed(report):
@@ -231,63 +233,62 @@ INLINE = re.compile(rf'(!?)\[{LABEL}\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\((?:[^()\s]|\
 DEFINITION = rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+){TITLE}[ \t]*$'
 
 
-# The only ways to write "![" and "<" plus a letter in a report. Everything a renderer could
-# turn into an image or a tag starts with one of them, so any other use is refused, quoted or
-# not, and nothing here has to predict how a renderer reads odd markup.
+# What a report may hold is listed here, quoted or not, so that nothing has to predict how a
+# renderer reads odd markup.
 # An image: one line, a plain label, and a relative path of listed characters only. A slash, a
 # space or a control character at its start could make it remote or no address at all.
 LOCAL = r'[\w.%-][\w.%~#?=+,@!$*;/-]*'
 WRAPPED = r'<([\w.%-][\w.%~#?=+,@!$*;/() -]*)>'
 IMAGE = re.compile(rf"""!\[([^\[\]\\<>`|\x00-\x1f\x7f]*)\]\((?:{WRAPPED}|({LOCAL}))"""
                    r"""(?:[ \t]+(?:"[^"\\<>`|\x00-\x1f\x7f]*"|'[^'\\<>`|\x00-\x1f\x7f]*'))?\)""")
-# An attachment path in angle brackets. No element has such a name, so it is not a tag.
-ATTACHED = re.compile(rf"""<(?:{'|'.join(EVIDENCE_DIRS)})/(?![^<>]*//)[\w.%~#?=+,@!$*;/() -]+>""")
-# A tag without attributes loads nothing, except that a style or script holds content that
-# can. An anchor's address and an autolink wait for a click.
-TAG = re.compile(r"""(?i)<(?!style|script)[a-z][a-z0-9-]*[ \t]*/?>|<a href="[^"<>\n]*">|<[a-z][a-z0-9+.-]+:[^\s<>]*>""")
+# A tag can only fetch something through an attribute's value, which needs a "=", or through the
+# content of a style or script. These hold a "=" and still fetch nothing: a plain anchor and an
+# autolink wait for a click, and no element is named like an attachment path.
+HARMLESS = re.compile(rf"""(?i)<a href="[^"<>\n]*">|<[a-z][a-z0-9+.-]+:[^\s<>]*>"""
+                      rf"""|<(?:{'|'.join(EVIDENCE_DIRS)})/(?![^<>]*//)[\w.%~#?=+,@!$*;/() -]+>""")
 
 
 def loads(report):
-    """How many things in the report could fetch from outside the run directory when it opens."""
-    odd = 0
+    """The lines that could fetch something from outside the run directory when it opens."""
+    found = []
     for start in re.finditer(r'!\[', report):
         image = IMAGE.match(report, start.start())
         address = unquote(image[2] or image[3]) if image else '/'
-        odd += address[0] in '/\\' or ':' in address
+        odd = address[0] in '/\\' or ':' in address
         # Whatever stops an image from being read as one, it then borrows a definition of its label.
         if image and image[1].strip():
             label = r'\s+'.join(map(re.escape, image[1].split()))
-            odd += bool(re.search(
+            odd = odd or re.search(
                 # At the start of a line or list item, or anywhere when an address seems to follow.
                 rf'(?im)^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[\s*{label}\s*\]:|\[\s*{label}\s*\]:[\s>]*\S*[:/\\&]',
-                report))
-    for start in re.finditer(r'<[a-zA-Z]', report):
-        # A link address in angle brackets is no tag as long as it holds no "=".
-        address = re.search(r'\](?:\(|:[ \t]*)$', report[max(0, start.start() - 40):start.start()]) \
-            and re.match(r'(?i)<(?!style|script)[^<>=\n]+>', report[start.start():])
-        odd += not (address or TAG.match(report, start.start()) or ATTACHED.match(report, start.start()))
-    return odd
+                report)
+        if odd:
+            found.append(start.start())
+    # A blockquote marker is no end of a tag that runs over lines. Blanks keep every position.
+    flat = re.sub(r'(?m)^[ \t>]+', lambda match: ' ' * len(match[0]), report)
+    # The first ">" ends a tag unless it sits in a quoted value, and that has a "=" before it.
+    for tag in re.finditer(r'(?i)<(?:style|script)|<[a-z][^>=]*=', flat):
+        if not HARMLESS.match(report, tag.start()):
+            found.append(tag.start())
+    return sorted({report.count('\n', 0, at) + 1 for at in found})
 
 
 def link_targets(blocks):
-    """Relative link targets as (shown, defined, every), then the remote targets a viewer would load.
+    """Relative link targets as (shown, defined, every).
     Shown ones are inline links a reader can see and follow: an image, or a link with text.
     Definitions and HTML tags are not."""
     # Code spans become a letter, so one can be link text but cannot hold a link. A span may
     # run over lines inside a paragraph. Escaped brackets cannot open or close a link.
-    text = re.sub(r'(?s)(?<!\\)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)', 'x', blocks)
+    text = re.sub('(?s)' + TICKS + r'(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)', 'x', blocks)
     text = text.replace('\\(', '%28').replace('\\)', '%29')
     text = re.sub(r'\\[\\\[\]<>!]', 'x', text)
     defined = re.findall(DEFINITION, text)
-    # A viewer loads an image when the report opens. A definition can stand behind one.
     shown, hidden, pending = [], [], [re.sub(DEFINITION, '', text)]
     while pending:
         for image, label, target in INLINE.findall(pending.pop()):
             (shown if image or label.strip() else hidden).append(target)
             pending.append(label)  # an image inside the link text is a link of its own
-    for double, single, bare in re.findall(
-            r"""(?i)<[a-z][a-z0-9]*[^<>]*?\s(?:src|srcset|poster|href)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"'<>]+))""", text):
-        hidden.append(double or single or bare)
+    hidden += re.findall(r'(?i)<a href="([^"<>\n]*)">', text)  # the only tag a report may give an address
 
     def plain(item):
         return unquote((item[1:-1] if item.startswith('<') else item).strip().split('#')[0])
@@ -375,7 +376,6 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
             continue  # not in a table, no leading pipe and too narrow to hold a status
         if width or heading:
             tabled.add(number)  # a real table row, so a line of dashes below it is no underline
-        # Drop one outer pipe on each side. A second one is an empty cell and shifts the columns.
         source_cells = split(line)
         plain = [visible(cell).strip() for cell in source_cells]
         cells = [cell.strip('*_`') for cell in plain]
@@ -447,9 +447,9 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
 
     shown, defined, targets = link_targets(blocks)
     outside = loads(report)
-    require(not outside, f'report.md has {outside} image(s) or HTML tag(s) that could load from outside the run '
-                         'directory. Write an image only as ![text](path) with a plain relative path on one line, '
-                         'and no HTML tag with attributes, also inside quoted code')
+    require(not outside, f'report.md could load something from outside the run directory at line '
+                         f'{", ".join(map(str, outside[:20]))}. Write an image only as ![text](path) with a plain '
+                         'relative path on one line, and no HTML attributes, style or script, also inside quoted code')
     for name in evidence:
         require(name in shown, f'report.md does not link {name} with an inline image or a link that has text')
     for target in sorted(targets):

@@ -7,7 +7,7 @@ Checked on 2026-12-23 in the `feat/qa-v1` worktree (base `7748dbc`): macOS, Pyth
 | Check | Result |
 | --- | --- |
 | `tools/build.py` and `--check` | Passed, 66 generated files |
-| Unit tests | Passed, 156 tests, 24 of them in `tools/test_qa.py` |
+| Unit tests | Passed, 157 tests, 25 of them in `tools/test_qa.py` |
 | Checker mutation probe | Measured at `40c9c46`, before the remote-image and regular-file rules: in a scratch copy each of the 80 rule statements in `check.py` (a call to `require`, `fields`, `text`, `strings`, `choice`, `optional` or `inside`) was deleted in turn, and the checker tests failed every time. Of 574 finer mutants (a dropped condition, a swapped comparison, a changed constant) 112 still pass, mostly in Markdown parsing, message truncation and the Python version guard, so those parts rest on the listed cases only |
 | `claude plugin validate --strict` for the package and the marketplace | Passed |
 | `bash tests/qa/smoke.sh` | Passed, driving the page by snapshot refs. Alias lost after reload in both sessions, Unavailable banner only in the first, unknown ref exited 1 and the session stayed usable, each close said closed and the daemon and its browser child were gone, a close of an unknown session said it is not open and was not taken as closed, the page itself but no Delete request in the request list and none at the fixture, four scoped screenshots, a trace and a video |
@@ -16,7 +16,9 @@ Checked on 2026-12-23 in the `feat/qa-v1` worktree (base `7748dbc`): macOS, Pyth
 | `PLAYWRIGHT_MCP_USER_DATA_DIR=/x bash tests/qa/smoke.sh` | Exited 126 with a BLOCKED message that names the variable and not its value, before any launch |
 | Session scope probe | Read in the CLI source: sessions belong to the nearest parent directory holding `.playwright`, and `list` drops every session and browser registration it cannot reach, the browser ones machine-wide even without `--all`. The skill and the smoke test therefore never call `list`, and the smoke test makes its directory a workspace. An unrelated session that was already open stayed open through every run |
 
-Not run: a model-driven `qa` session in Codex or in Claude Code, and the paid `qa-*` evals. Agent decisions, budget enforcement, redaction of final artifacts and the agents' real tool histories are therefore unverified, and no agent-written report exists yet. The smoke test checks that media files exist and are not empty. Nobody reviewed their content. It never writes a report, so `check.py` has only seen the unit tests' reports and one hand-filled report, not one an agent wrote. A ref that went stale after a re-render was not probed, only an unknown one. The isolation guard was exercised with synthetic variables and a synthetic home directory. It runs before each launch, but no test changes the configuration between the two launches.
+One model-driven run was made on 2026-12-23 in Claude Code, read-only, against an authorized app with synthetic data and a manual login. It ended PARTIAL with one UNVERIFIED issue, and its report passed the checker. The session that wrote the skill also ran it, so it says little about an agent that only has the skill.
+
+Not run: a `qa` session by a fresh agent, any session in Codex, and the paid `qa-*` evals. Agent decisions, budget enforcement and redaction are therefore unverified beyond that run, and no agent has yet reported a CONFIRMED issue with evidence. The smoke test checks that media files exist and are not empty. Nobody reviewed their content. It never writes a report, so beyond the unit tests `check.py` has seen one hand-filled report and the one from that run. A ref that went stale after a re-render was not probed, only an unknown one. The isolation guard was exercised with synthetic variables and a synthetic home directory. It runs before each launch, but no test changes the configuration between the two launches.
 
 ## Offline checks
 
