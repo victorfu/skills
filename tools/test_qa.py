@@ -112,7 +112,7 @@ class Run:
             self.after(self)
         # The timeout turns a checker that waits on a pipe into a failure instead of a hang.
         return subprocess.run([sys.executable, CHECK, self.argument or self.root], cwd=self.root.parent,
-                              capture_output=True, text=True, env=self.env, timeout=60)
+                              capture_output=True, text=True, env=self.env, timeout=30)
 
 
 class CheckerTests(unittest.TestCase):
@@ -547,7 +547,7 @@ class CheckerTests(unittest.TestCase):
 
         def linked(style):
             return lambda run: (run.confirm(), setattr(run, 'report', run.markdown(style)))
-        outside = 'that could load from outside the run directory'
+        outside = 'could load something from outside the run directory at line '
         for remote in ('![shot](https://example.test/a.png)', '<img src="https://example.test/a.png">',
                        '<img src=//example.test/a.png>', '![shot](//example.test/a.png)',
                        '![shot][r]\n\n[r]: https://example.test/a.png',
@@ -593,7 +593,11 @@ class CheckerTests(unittest.TestCase):
                        '![logo]\n\n1. [logo]:\n   //example.test/pixel', '![a [b]][]\n\n  - [a [b]]: https://example.test/p', '![x](%2F%2Fexample.test/a.png)'):
             with self.subTest(remote=remote):
                 self.reject(outside, add(remote))
-        for inert in ('![shot](coverage.json)\n\nObserved [shot]: unavailable.',
+        last = len((Run(Path()).markdown() + '\n').splitlines())
+        self.reject(f'at line {last + 1}, {last + 3}.', add('<img src=x>\n\n![x]'))
+        for inert in ('Console showed `Map<string, number>`, sent by <qa@example.test> on `<iPhone 15>`.',
+                      'Shown when a <b> or `x <y>` holds, query a=1. <https://example.test/?a=1>',
+                      '![shot](coverage.json)\n\nObserved [shot]: unavailable.',
                       'Press `<button>`, then <br> and <https://example.test/>, with 3 < 5 and a<=b.',
                       '- [d]: https://example.test/doc\n  See [docs][d].', '[r]: file:///etc/hosts',
                       '![a shot](coverage.json "title") and ![](<coverage.json>) and `![x](coverage.json)`',
@@ -856,6 +860,13 @@ class CheckerTests(unittest.TestCase):
             ('scenario S1 evidence repeats a value',
              lambda run: run.s1.update(evidence=[run.file('screenshots/a.png')] * 2)),
         ])
+
+    def test_hostile_text_does_not_stall_the_checker(self):
+        # Run.check has a timeout, and the first of these once took minutes.
+        for text in (' '.join('`' * size for size in range(1, 250)), '` a ' * 20000, '[a](x "' * 20000,
+                     '[' * 20000, '<!-- ' * 20000, 'line\n---\n' * 20000):
+            with self.subTest(text=text[:12]):
+                self.accept(lambda run: setattr(run, 'report', run.markdown() + '\n' + text + '\n'))
 
     def test_attachment_names(self):
         for name, target in (('a(1)=b.png', '<screenshots/a(1)=b.png>'), ('A&B.png', 'screenshots/A%26B.png'),
