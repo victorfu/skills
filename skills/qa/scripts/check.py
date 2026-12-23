@@ -132,6 +132,45 @@ def strings_in(value):
         yield from strings_in(item)
 
 
+SPAN = r'(?<!\\)(`+)(?!`).*?(?<!`)\1(?!`)'
+
+
+def quotations_removed(report):
+    """The report without fenced blocks, indented code blocks and HTML comments."""
+    kept, fence, listed, blank, code = [], None, False, True, False
+    for line in report.split('\n'):
+        line = line.rstrip('\r')
+        marker = re.match(r'[ \t]*(`{3,}|~{3,})(.*)', line)
+        if fence:
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                fence = None
+            kept.append('')
+        elif marker and not (marker[1][0] == '`' and '`' in marker[2]):
+            # A backtick fence cannot carry backticks after it. That line is a code span.
+            fence = marker[1]
+            kept.append('')
+        elif not line.strip():
+            blank = True
+            kept.append('')
+            continue
+        elif re.match(r' {4}|\t', line) and not listed and (blank or code):
+            # Indented code starts after a blank line. Under a list item it is a continuation.
+            code = True
+            kept.append('')
+        else:
+            code = False
+            if not re.match(r' {4}|\t', line):
+                listed = bool(re.match(r' {0,3}(?:[-*+]|\d+[.)])\s', line))
+            kept.append(line)
+        blank = False
+    text = '\n'.join(kept)
+    # A comment marker quoted in a code span does not open or close a comment.
+    masked = re.sub(SPAN, lambda match: 'x' * len(match[0]), text)
+    for match in reversed(list(re.finditer(r'(?s)<!--.*?-->', masked))):
+        text = text[:match.start()] + text[match.end():]
+    return text
+
+
 def link_targets(prose):
     """Relative targets of real links: inline, reference-style and HTML tags. Escaped text is inert."""
     prose = prose.replace('\\(', '%28').replace('\\)', '%29')
@@ -156,10 +195,10 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         raise Invalid('report.md is missing') from None
     except (OSError, ValueError) as error:
         raise Invalid(f'report.md cannot be read as UTF-8: {error}') from None
-    # Fenced blocks and comments are never structure. Code spans stay on one line, so a stray
+    # Code blocks and comments are never structure. Code spans stay on one line, so a stray
     # backtick cannot swallow a row, and they only matter for links and quoted placeholders.
-    blocks = re.sub(r'(?ms)^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[`~]*[ \t]*$|<!--.*?-->', '', report)
-    prose = re.sub(r'(?<!\\)(`+)(?!`).*?(?<!`)\1(?!`)', '', blocks)
+    blocks = quotations_removed(report)
+    prose = re.sub(SPAN, '', blocks)
     try:
         quoted = list(strings_in([coverage, issues]))
     except RecursionError:
@@ -169,7 +208,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         require(placeholder not in prose or any(placeholder in value for value in quoted),
                 f'report.md still holds the template placeholder {placeholder}')
     require(mentions(coverage['run_id'], report), f'report.md does not mention the run ID {coverage["run_id"]}')
-    lines = [line.rstrip('\r') for line in blocks.split('\n')]
+    lines = blocks.split('\n')
     state = coverage['run_status']
     body = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith('#')]
     require(body and re.match(rf'[*_`]*{state}(?![A-Za-z0-9-])', body[0]),
@@ -178,6 +217,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
     tally = {status: re.compile(rf'(?<![A-Za-z0-9_/-]){re.escape(status)} (\d+)(?!{EDGE})') for status in STATUSES}
     tallies = [line for line in lines if all(pattern.search(line) for pattern in tally.values())]
     require(tallies, 'report.md needs a coverage line that states ' + ', '.join(f'{status} n' for status in STATUSES))
+    fractions = 0
     for line in tallies:
         end = 0
         for status in STATUSES:
@@ -186,13 +226,15 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
                     f'report.md coverage line must state "{status} {counts[status]}"')
             end = max(end, match.end())
         shown = re.search(r'(?<![A-Za-z0-9_/-])(\d+/\d+|N/A)(?![A-Za-z0-9_/-])', line[end:])
-        require(shown and shown[1] == fraction,
+        require(not shown or shown[1] == fraction,
                 f'report.md coverage line must state the conclusive fraction {fraction} after the counts')
+        fractions += bool(shown)
+    require(fractions, f'report.md coverage line must state the conclusive fraction {fraction} after the counts')
 
     rows = {}
     for number, line in enumerate(lines):
-        if not line.lstrip().startswith('|'):
-            continue
+        if not line.lstrip().startswith('|') and len(re.findall(r'(?<!\\)\|', line)) < 4:
+            continue  # neither a row with a leading pipe nor one wide enough to hold a status
         plain = [cell.strip() for cell in re.split(r'(?<!\\)\|', line.strip().strip('|'))]
         cells = [cell.strip('*_`') for cell in plain]
         key = plain[0] if plain[0] in scenarios else cells[0]
@@ -213,9 +255,11 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
 
     heads = {}
     for line in lines:
-        match = re.match(rf' {{0,3}}#+\s+[*_`]*([A-Za-z0-9_-]+)[*_`]*\s*·\s*[*_`]*({"|".join(VERDICTS)})(?![A-Za-z0-9-])',
-                         line)
-        if match:
+        match = re.match(rf' {{0,3}}#+\s+[*_`]*([A-Za-z0-9_-]+)(?![A-Za-z0-9_-])([^A-Za-z0-9\n]*)'
+                         rf'({"|".join(VERDICTS)})(?![A-Za-z0-9-])', line)
+        # With the template's separator any first word is an ID. With another separator only a
+        # word that mixes letters and digits is, so "3. CONFIRMED" and "Issues: CONFIRMED" stay free.
+        if match and ('·' in match[2] or re.search('[A-Za-z]', match[1]) and re.search(r'\d', match[1])):
             require(match[1] in findings, f'report.md heading presents {match[1]} as an issue that issues.json lacks')
         match = re.match(r' {0,3}#+\s+[*_`]*([A-Za-z0-9_-]+)(?![A-Za-z0-9_-])', line)
         if match and match[1] in findings:

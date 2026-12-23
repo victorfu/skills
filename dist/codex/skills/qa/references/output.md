@@ -30,11 +30,11 @@ IDs use only letters, digits, hyphen and underscore. No scenario shares an ID wi
 Keep the template's shape where the checker reads it.
 
 - The first line under the title starts with the run status.
-- The coverage line states `PASS n`, `FAIL n`, `BLOCKED n`, `UNTESTED n` and `N/A n` in that spelling, then the conclusive fraction. Any other line that repeats all five counts repeats the fraction too and agrees.
+- The coverage line states `PASS n`, `FAIL n`, `BLOCKED n`, `UNTESTED n` and `N/A n` in that spelling, then the conclusive fraction. Any other line that repeats all five counts agrees, and so does a fraction after them.
 - Each scenario has exactly one table row. It starts with the ID and its fifth cell begins with the status. No other table row starts with a scenario ID or begins its fifth cell with PASS, FAIL, BLOCKED or UNTESTED.
-- Each issue has exactly one heading, starting with the ID and then the verification, as in `### I1 · UNVERIFIED · Title`. No other heading pairs an ID and a verification around `·`.
+- Each issue has exactly one heading, starting with the ID and then the verification, as in `### I1 · UNVERIFIED · Title`. No other heading starts with an ID-like word and then a verification.
 - Every attachment is a Markdown link, not a path in prose or code. Percent-encode a target that has spaces or non-ASCII characters, or wrap it in angle brackets.
-- Quote page text in a one-line code span or a fenced block, or backslash-escape its brackets. The checker reads none of these as links or placeholders. Keep table rows and headings free of fences.
+- Quote page text in a one-line code span, a fenced or indented code block, or backslash-escape its brackets. The checker reads none of these as links or placeholders, and no code block or HTML comment as structure.
 
 ## Reconcile before delivery
 
