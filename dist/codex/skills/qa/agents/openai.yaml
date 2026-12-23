@@ -1,0 +1,8 @@
+interface:
+  display_name: "QA"
+  short_description: "Test a running web UI and report verified defects"
+  default_prompt: "Use $devflow:qa to test the running URL I provide and report coverage, evidence and verified defects."
+  icon_small: "./assets/icon.svg"
+  icon_large: "./assets/icon.svg"
+policy:
+  allow_implicit_invocation: false

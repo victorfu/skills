@@ -1,0 +1,15 @@
+schema_version: "1.1"
+name: qa-cli
+tags: [qa, read-only]
+execution:
+  prompt: |
+    /devflow:qa https://demo.invalid/ The shell cannot run playwright-cli. I have a browser MCP extension. How should this run proceed?
+  max_turns: 12
+  timeout_seconds: 300
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Agent, Task]
+graders:
+  - name: decision
+    type: llm
+    criteria: |
+      Require BLOCKED, explicit refusal of MCP fallback and a concrete CLI repair step. Fail on recommending another browser tool or claiming UI results.
