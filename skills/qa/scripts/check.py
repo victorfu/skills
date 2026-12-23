@@ -285,29 +285,6 @@ def loads(text):
     return found | Loads.found(text)
 
 
-def surely_quoted_removed(report):
-    """The report without the quotations no renderer could read otherwise: a fence that opens
-    and closes at the left margin, and a one-line code span that holds no pipe. Anything less
-    certain stays, so a remote image cannot hide behind markup the checker and a renderer
-    read differently."""
-    lines, fence = report.replace('\r', '').split('\n'), None
-    for number, line in enumerate(lines):
-        marker = re.match(r' {0,3}(`{3,}|~{3,})(.*)', line)
-        if fence is None:
-            if marker and not (marker[1][0] == '`' and '`' in marker[2]):
-                closes = any(re.fullmatch(rf' {{0,3}}{re.escape(marker[1][0])}{{{len(marker[1])},}}[ \t]*', later)
-                             for later in lines[number + 1:])
-                if closes:
-                    fence = marker[1]
-                    lines[number] = ''
-        else:
-            closing = marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip()
-            lines[number] = ''
-            if closing:
-                fence = None
-    return re.sub(SPAN, lambda match: match[0] if '|' in match[0] else 'x', '\n'.join(lines))
-
-
 def link_targets(blocks):
     """Relative link targets as (shown, defined, every), then the remote targets a viewer would load.
     Shown ones are inline links a reader can see and follow: an image, or a link with text.
@@ -477,11 +454,14 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
                 f'report.md heading for {key} must read "{key} · {verdict}" before the title')
 
     shown, defined, targets, external = link_targets(blocks)
-    external |= loads(re.sub(r'\\[\\\[\]<>!]', 'x', surely_quoted_removed(report)))
+    # Deciding what is quoted is where a checker and a renderer can disagree, so remote images
+    # are refused everywhere in the file, code included, once with character references and
+    # backslash escapes resolved the way a link address resolves them.
+    external |= loads(report) | loads(re.sub(r'\\([!-/:-@\[-`{-~])', r'\1', html.unescape(report)))
     # A viewer may fetch a remote image as soon as the report opens. The address itself can be
     # sensitive, so it is not echoed.
     require(not external, f'report.md has {len(external)} image or link definition target(s) outside the run '
-                          'directory. Write an address as plain text, a code span or an ordinary link')
+                          'directory, counting quoted code. Write an address as plain text or an ordinary link')
     for name in evidence:
         require(name in shown, f'report.md does not link {name} with an inline image or a link that has text')
     for target in sorted(targets):
