@@ -4,7 +4,7 @@ Behavior changes to the skills and the plugin package, newest first. These skill
 
 ## Unreleased
 
-- New skill `pr-cross-review`: Claude and Codex review a PR independently, each side tries to refute the other's findings, and only what survives is reported. It is review-only and offers to post or fix findings afterwards. It works from both clients: in Claude Code it uses the `pr-review-toolkit` and `codex` plugins; in Codex a bundled `claude_review.py` helper runs Claude through `claude -p` with read-only tools. Either way the PR's code is sent to both providers and uses both accounts.
+- New skill `pr-cross-review`: Claude and Codex review a PR independently, each side tries to refute the other's findings, and only what survives is reported. It is review-only and offers to post or fix findings afterwards. It works from both clients: in Claude Code it uses the `pr-review-toolkit` and `codex` plugins; in Codex a bundled `claude_review.py` helper runs Claude through `claude -p` with read-only tools. Either way the PR's code is sent to both providers and uses both accounts. The report names the model and effort each reviewer ran with; in Claude Code a `codex_settings.py` helper reads Codex's from its session file, which needs Python 3.10+ and is skipped without it. Project rule files the PR itself rewrites do not count as the project's rules, secret values are kept out of findings, and a comment posted afterwards carries no mentions, links or images.
 
 ## 0.11.0 (2026-11-17)
 

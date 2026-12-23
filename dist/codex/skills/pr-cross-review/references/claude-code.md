@@ -22,7 +22,7 @@ Codex runs inside the worktree here, so two things in it can run programs on the
 
 ## Review
 
-Write `<scratchpad>/brief.md` with the Write tool: a first line `PR title: <title>`, the PR's purpose in a few lines, and the user's focus text. Add the diff command from section 1 of the skill, saying that any diff Codex runs itself must keep its options, and name every submodule the PR changes: the plugin's own diff leaves those out when the PR's `.gitmodules` says to ignore them. Start Codex first, so both run at the same time.
+Write `<scratchpad>/brief.md` with the Write tool: a first line `PR title: <title>`, the PR's purpose in a few lines, and the user's focus text. Add the diff command from section 1 of the skill, saying that any diff Codex runs itself must keep its options. Name every rule file the PR changes, saying that the version before the PR is the one that counts, and add the skill's rule about secret values. Name every submodule the PR changes: the plugin's own diff leaves those out when the PR's `.gitmodules` says to ignore them. Start Codex first, so both run at the same time.
 
 **Codex**: Bash with `run_in_background: true`. Pass the brief exactly like this: the shell does not evaluate what `$(cat ...)` returns, and after `--` the script does not read it as options.
 
@@ -38,7 +38,21 @@ Findings are in `.result.findings`. If the command exits non-zero, `.result` is 
 - the diff command from section 1 of the skill, with all its options
 - the PR title, its purpose and the user's focus text
 - read-only: no edits, no commits, no GitHub comments, and no running the PR's code
-- for each finding: severity, `file:line`, the failure scenario, and the evidence
+- the rule files the PR changes, and that the version before the PR (`git show <BASE_SHA>:<path>`) is the one that counts
+- no secret values in the answer: the file, the line and the kind of secret only
+- for each finding: severity, confidence (`high` / `medium` / `low` as section 3 of the skill defines them), `file:line`, the failure scenario, and the evidence
+
+## Which models ran
+
+For the report's **Reviewers** line. Claude's reviewers run on this session's model unless an agent names its own.
+
+Codex does not say which model ran, so read it from the session file Codex keeps for the run, once for the review and once for the refutation (`py -3` instead of `python3` on Windows):
+
+```bash
+python3 "<skill-dir>/scripts/codex_settings.py" "<scratchpad>/codex-review.json"
+```
+
+It prints `model`, `effort` and `sandbox` as the Codex client applied them. If `sandbox` is anything but `read-only`, say so in the report: that run could have changed files. If the command fails or Python is missing, write "not reported"; never fill in a model from memory.
 
 Skip the aspects the diff does not touch.
 

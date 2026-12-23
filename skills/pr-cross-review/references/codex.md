@@ -24,7 +24,7 @@ If `error` says Claude is not signed in, ask the user to run `claude auth login`
 
 ## Review
 
-Write `<scratchpad>/brief.md`: the PR title, its purpose in a few lines, and the user's focus text. Then start both reviewers so they run at the same time.
+Write `<scratchpad>/brief.md`: the PR title, its purpose in a few lines, and the user's focus text. The script itself names the rule files the PR changes and gives the rule about secret values, in the prompt it sends to Claude and in the one it prints for Codex. Then start both reviewers so they run at the same time.
 
 **Claude**: usually takes several minutes, and the script stops it after 30 (`--timeout <seconds>`). Give the command a longer limit than that. Keep the command running and wait for it to exit; do not start a second one because it is quiet.
 
@@ -32,7 +32,9 @@ Write `<scratchpad>/brief.md`: the PR title, its purpose in a few lines, and the
 python3 "<skill-dir>/scripts/claude_review.py" review --cwd "<worktree>" --base <BASE_SHA> --brief "<scratchpad>/brief.md" --destination "<destination>" --output "<scratchpad>/claude-review.json"
 ```
 
-Findings are in `.result.findings`, and what Claude could not examine is in `.result.not_checked`. If the command exits non-zero or `.result` is null, the review failed: see `.error` and `.claude.stderr`. Mention everything in `.warnings` and `.result.not_checked` in the report; if they show that Claude did not see an important part of the change, treat the review as failed. A diff too large for the prompt reaches Claude as files, and the script fails the run unless Claude names every one as read; that is Claude's own word, so the warning about it always goes in the report. Changed files over 5 MB are left out of the diff and named in `.warnings`.
+Findings are in `.result.findings`, and what Claude could not examine is in `.result.not_checked`. If the command exits non-zero or `.result` is null, the review failed: see `.error` and `.claude.stderr`. Mention everything in `.warnings` and `.result.not_checked` in the report; if they show that Claude did not see an important part of the change, treat the review as failed. A diff too large for the prompt reaches Claude as files, and the script fails the run unless Claude names every one as read; that is Claude's own word, so the warning about it always goes in the report. Changed files over 5 MB are left out of the diff and named in `.warnings`. `.warnings` also names every finding whose file or lines are not in the worktree: the reviewer saw something but gave a wrong place, or the PR deletes the file. Find where it belongs before sending it to cross-examination.
+
+Pass `--model` or `--effort` only when the user names one. For the report's **Reviewers** line, Claude's model is `.claude.model` (what Claude reported) and its effort is `.claude.effort` (what you passed; "not reported" when null). For Codex, give this session's model and effort if you know them.
 
 **Codex**: save the same instructions (they name the diff command instead of including the diff) to a file and give it to a fresh subagent that does not inherit this conversation (`fork_turns: "none"` where the tool has that option; the default may copy it):
 
@@ -50,7 +52,7 @@ Do not review the PR yourself in place of the subagent: you arbitrate later. Do 
 
 ## Refute
 
-Write each side's findings to a JSON file, a list of `{"id", "severity", "location", "claim", "failure_scenario"}` without the source.
+Write each side's findings to a JSON file, a list of `{"id", "severity", "location", "claim", "failure_scenario"}` without the source or the confidence.
 
 - **Codex's findings → Claude**:
 
