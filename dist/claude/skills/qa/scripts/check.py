@@ -169,10 +169,11 @@ def quotations_removed(report):
         else:
             code = False
             if not indented:
-                listed = bool(re.match(r' {0,3}(?:[-*+]|\d+[.)])\s', line))
+                # A list item lasts through its wrapped lines, until other text follows a blank line.
+                listed = bool(re.match(r' {0,3}(?:[-*+]|\d+[.)])\s', line)) or listed and not blank
             kept.append(line)
         # Indented code cannot interrupt a paragraph, but it can follow a heading directly.
-        blank = bool(re.match(r' {0,3}#', line))
+        blank = bool(re.match(r' {0,3}(?:#|(?:=+|-+)[ \t]*$)', line))
     text = '\n'.join(kept)
     # A comment marker quoted in a code span does not open or close a comment. An unclosed
     # comment at the start of a line hides the rest of the page. Elsewhere it is plain text.
@@ -188,7 +189,7 @@ def quotations_removed(report):
 
 
 LABEL = r'((?:[^\[\]\n]|\n(?![ \t]*\n)|\[[^\[\]\n]*\])*)'
-INNER = r'(?:[^{}\n]|\n(?![ \t]*\n))*'  # a title may wrap, but not across a blank line
+INNER = r'(?:\\.|[^{}\n\\]|\n(?![ \t]*\n))*'  # a title may wrap, but not across a blank line
 TITLE = rf"""(?:\s+(?:"{INNER.format('"')}"|'{INNER.format("'")}'|\({INNER.format('()')}\)))?"""
 INLINE = re.compile(rf'(!?)\[{LABEL}\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){TITLE}\s*\)')
 DEFINITION = rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+){TITLE}[ \t]*$'
@@ -278,11 +279,12 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         pipes = len(re.findall(r'(?<!\\)\|', line))
         below = ''.join(lines[number + 1:number + 2])
         heading = pipes and '|' in below and re.fullmatch(r'[ \t|:-]*-[ \t|:-]*', below)
-        if not line.strip() or not pipes and width is not None:
-            width = None  # a blank line or a line without a pipe ends a table
-        if not (line.lstrip().startswith('|') or pipes >= 4 or pipes and (width or heading)):
+        if not line.strip() or not pipes and not width:
+            width = None  # a blank line ends a table, and so does a pipe-less line when no header set a width
+        if not line.strip() or not (line.lstrip().startswith('|') or pipes >= 4 or width or heading):
             continue  # not in a table, no leading pipe and too narrow to hold a status
-        tabled.add(number)
+        if width or heading:
+            tabled.add(number)  # a real table row, so a line of dashes below it is no underline
         # Drop one outer pipe on each side. A second one is an empty cell and shifts the columns.
         plain = split(line)
         cells = [cell.strip('*_`') for cell in plain]
@@ -316,9 +318,9 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
             first = number
             while first and lines[first - 1].strip() and not re.match(r' {0,3}(?:#|[-=]+[ \t]*$)', lines[first - 1]):
                 first -= 1
-            titles.append('# ' + ' '.join(part.strip() for part in lines[first:number + 1]))
-        else:
-            titles.append(line)
+            line = '# ' + ' '.join(part.strip() for part in lines[first:number + 1])
+        # A reader sees a link's text, not its brackets.
+        titles.append(re.sub(r'!?\[([^\[\]]*)\]\([^()]*\)', r'\1', line) if re.match(r' {0,3}#', line) else line)
     heads = {}
     for line in titles:
         match = re.match(rf' {{0,3}}#+\s+[*_`]*([A-Za-z0-9_-]+)(?![A-Za-z0-9_-])([^A-Za-z0-9\n]*)'

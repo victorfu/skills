@@ -575,6 +575,8 @@ class CheckerTests(unittest.TestCase):
                       lambda name: f'[x]: coverage.json "[proof]({name})"',
                       lambda name: f'[x]:\n  coverage.json "[proof]({name})"',
                       lambda name: f'[x]:\n  coverage.json "First line\n  [proof]({name})"',
+                      lambda name: f'[x]: coverage.json "First \\"line\\"\n  [proof]({name})"',
+                      lambda name: f'Output\n---\n    [proof]({name})',
                       lambda name: f'## Output\n  \t[proof]({name})', lambda name: f'- ```text\n  [proof]({name})\n  ```',
                       lambda name: f'`code\n[proof]({name})\nmore`', lambda name: f'`[proof]({name})`'):
             with self.subTest(style=style('x')):
@@ -652,6 +654,12 @@ class CheckerTests(unittest.TestCase):
              report(lambda text: text + '\nI9 · CONFIRMED · Ghost\n---\n')),
             ('report.md needs exactly one heading that starts with the issue ID I1 and its verification',
              report(lambda text: text + '\nI1 · CONFIRMED · Search | Banner\n---\n')),
+            ('report.md needs exactly one heading that starts with the issue ID I1 and its verification',
+             report(lambda text: text + '\nI1 · CONFIRMED · A | B | C | D | E\n---\n')),
+            ('report.md needs exactly one heading that starts with the issue ID I1 and its verification',
+             report(lambda text: text + '\n### [I1](issues.json) · CONFIRMED · Banner\n')),
+            ('report.md table row x has more cells than its header',
+             report(lambda text: text + '\nA | B\n--- | ---\nnote\nx | y | more\n')),
             ('report.md table row Fresh has more cells than its header',
              report(lambda text: text + '\nAttempt | Result\n--- | ---\nFresh | Retry | more\n')),
             ('report.md needs exactly one heading that starts with the issue ID I1',
@@ -670,7 +678,9 @@ class CheckerTests(unittest.TestCase):
         self.accept(swap('PARTIAL — summary', 'PARTIAL — summary\n\n```\nlog\n```\n\n<!-- a -->'))
         self.accept(report(lambda text: text.replace('\n| ID |', '\n<!-- a -->\n\n| ID |') + '\n<!-- b -->\n'))
         self.accept(report(lambda text: text.replace('PASS 1', '**PASS**: 1').replace('N/A 0', 'N/A：`0`')))
-        for quoted in ('## Output\n  \t[Retry](missing)', '- ```text\n  [Retry](missing)\n  ```',
+        for quoted in ('1. Read the message\n   after reload.\n    ~~~text\n    [Retry](missing)\n    ~~~',
+                       'Output\n===\n    [Retry](missing)',
+                       '## Output\n  \t[Retry](missing)', '- ```text\n  [Retry](missing)\n  ```',
                        'Attempt | Result\n--- | ---\nFresh | Retry\n\nA | B | C', 'A closing paragraph.\n\n---\n\nMore text\n===', '```\n~~~\n' + rogue + '\n```', '```\n```python\n' + rogue + '\n```',
                        'Log:\n\n    ' + rogue + '\n    ' + rogue,
                        '| a | b | c | d | FAIL |\n|---|---|---|---|---|\n| 1 | 0 | 0 | 0 | 0 |'):
