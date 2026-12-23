@@ -253,9 +253,10 @@ def reconcile(ledger, head, base, range_valid=True):
             said(f'{name}: "final.scope" must be one of {", ".join(SCOPES)}')
         if priority not in PRIORITIES and (verdict != 'refuted' or priority is not None):
             said(f'{name}: "final.severity" must be one of {", ".join(PRIORITIES)}')
-        if priority == 'must fix' and verdict == 'confirmed' and final.get('scope') != 'pre-existing':
+        # Only a defect shown to come from this PR blocks it; one whose origin is unclear is still open.
+        if priority == 'must fix' and verdict == 'confirmed' and final.get('scope') == 'introduced':
             blocking.append(name)
-        if priority == 'must fix' and verdict == 'uncertain':
+        if priority == 'must fix' and (verdict == 'uncertain' or verdict == 'confirmed' and final.get('scope') == 'unclear'):
             unsettled.append(name)
 
     def count(test):

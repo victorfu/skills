@@ -27,15 +27,17 @@ Two reviewers work independently, then each side's findings are attacked by the 
 1. Confirm that the current directory is a checkout of the PR's repository and that `origin` points to it; if another remote does, use that remote below. If there is no such checkout, ask for its path. Then run `gh pr view <pr> --json number,title,body,url,state,isDraft,baseRefName,baseRefOid,headRefOid,files`
 2. Checking out files runs the content filters in the user's git configuration, and the PR's `.gitattributes` chooses the files they run on. Git can also run a `clean` filter later, when it compares the worktree with what it checked out, as `git worktree remove` does. So first run `git config --get-regexp "^filter\..*\.(clean|smudge|process)$"`. If a command there names a program inside the repository or by a relative path, the PR may have changed that program: stop, tell the user, and go on only if they agree. A filter that is an installed program, such as Git LFS, is fine.
 
+   The same holds for `git config --get core.fsmonitor`: when it names a program, git runs it in the worktree whenever it looks for changed files, as `git status` and `git worktree remove` do. The commands below switch it off, but a reviewer's own git commands do not. If the value is anything but empty, `true` or `false` and names a program inside the repository or by a relative path, stop, tell the user, and go on only if they agree.
+
    Then check out the PR in its own worktree, so the user's checkout stays untouched:
 
    ```bash
    git fetch origin "<baseRefName>" "pull/<number>/head"
-   git -c core.hooksPath=/dev/null worktree add --detach "<scratchpad>/pr-<number>-review" <headRefOid>
+   git -c core.hooksPath=/dev/null -c core.fsmonitor= worktree add --detach "<scratchpad>/pr-<number>-review" <headRefOid>
    git -C "<worktree>" merge-base <baseRefOid> HEAD   # → BASE_SHA
    ```
 
-   Keep the `core.hooksPath` override, on Windows too: without it a `post-checkout` hook can run the PR's files. If `<baseRefName>` contains anything but letters, digits, `.`, `_`, `/` and `-`, fetch `<baseRefOid>` instead.
+   Keep both overrides, on Windows too: without `core.hooksPath` a `post-checkout` hook can run the PR's files, and so can a `core.fsmonitor` program without the empty value, which switches it off in every git version. If `<baseRefName>` contains anything but letters, digits, `.`, `_`, `/` and `-`, fetch `<baseRefOid>` instead.
 
    Always use the PR's own base: a stacked PR targets another feature branch, not the default branch. If the path already exists, pick another name; never remove a worktree this run did not create.
 
@@ -173,7 +175,7 @@ It checks that every raw finding is in one issue or excluded with a reason, that
 **Verdict.** `allowed_verdicts` gives the choices the ledger supports; choose among them. You may always be stricter than the helper, never more lenient: if you know of a reason against "ready to merge" that it was not told, that reason wins.
 
 - **merge after fixes** or **needs a redesign** — at least one confirmed `must fix` problem that the PR introduced (`blocking`). This comes first; still list everything that is unsettled.
-- **needs clarification** — nothing confirmed blocks, but the review cannot say the PR is sound: a `must fix`-level issue is still `uncertain` (`unsettled`), a reviewer did not finish (`incomplete_reviews`), the ledger does not reconcile, or the reviewed range is no longer valid (`range_valid` is false). Say what is missing and who can supply it. An unsettled issue of lower severity is reported but does not force this verdict.
+- **needs clarification** — nothing confirmed blocks, but the review cannot say the PR is sound: a `must fix`-level issue is still `uncertain`, or is confirmed while it is `unclear` whether the PR introduced it (`unsettled`), a reviewer did not finish (`incomplete_reviews`), the ledger does not reconcile, or the reviewed range is no longer valid (`range_valid` is false). Say what is missing and who can supply it. An unsettled issue of lower severity is reported but does not force this verdict.
 - **ready to merge** — none of the above.
 
 Write in the conversation, in the user's language, and translate the headings below to match. If the invocation is only a PR reference, use the language of the earlier conversation or the client's configured language. Leave out empty sections. Do not paste the ledger; offer its path if the user wants the detail.
@@ -219,8 +221,10 @@ Cite paths relative to the repository root, not the worktree. State anything tha
 Do this even when the review stopped early. Follow the reference's Clean up part, then remove the worktree:
 
 ```bash
-git worktree remove "<worktree>"
+git -c core.fsmonitor= worktree remove "<worktree>"
 ```
+
+Keep the override: git looks for changed files before it removes a worktree, and would run a `core.fsmonitor` program from the PR's files to do so.
 
 If git refuses because the worktree has changes, a reviewer broke the read-only rule: tell the user what changed instead of forcing it.
 

@@ -234,6 +234,12 @@ class ReviewLedgerTests(unittest.TestCase):
         report = allowed(issue('F-001', priority='must fix', scope='pre-existing'))
         self.assertEqual((report['counts']['pre_existing'], report['blocking'], report['allowed_verdicts']),
                          (1, [], ['ready to merge', 'merge after fixes']))
+        # Real and serious, but nobody could show that this PR introduced it: a question, not a blocker.
+        report = allowed(issue('F-001', priority='must fix', scope='unclear'))
+        self.assertEqual((report['blocking'], report['unsettled'], report['allowed_verdicts']),
+                         ([], ['F-001'], ['needs clarification']))
+        report = allowed(issue('F-001', scope='unclear'))
+        self.assertEqual((report['unsettled'], report['allowed_verdicts']), ([], ['ready to merge', 'merge after fixes']))
         # The host kept the failed refutation on record although it settled the issue itself.
         self.assertEqual(allowed(issue('F-001', status='no verdict'))['counts']['no_verdict'], 1)
         report = allowed(issue('F-001'), reviews={'claude': 'complete', 'codex': 'failed'})
