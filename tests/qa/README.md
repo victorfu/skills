@@ -2,15 +2,23 @@
 
 ## Local verification record
 
-V1 worktree based on `7748dbc`, macOS, Python 3.12.16, playwright-cli 0.1.27. The build check covered 66 files, 137 unit tests passed and both Claude strict validations passed. With temporary client homes the complete installed qa directories matched their generated packages under Codex CLI 0.180.0 and Claude Code 2.1.357.
+Checked on 2026-12-23 in the `feat/qa-v1` worktree (base `7748dbc`): macOS, Python 3.12.16, playwright-cli 0.1.27, Claude Code 2.1.357, Codex CLI 0.180.0. Upstream designs were read at agent-browser `4afc37c` and playwright-cli `e21cc1f`.
 
-Both normal and NO_VIDEO probes passed the CLI observations below. Each observed alias loss twice, the unexpected banner once, an invalid ref exit of 1 and no Delete request. Four scoped screenshots per run and a trace tree were produced. Only the normal run produced video. The missing-CLI probe exited 127. The action-limit case was checked as a ledger transition only. The fake marker appeared in the private prompt check and was absent from scoped snapshots. Media checks covered paths and size, without visual review.
+| Check | Result |
+| --- | --- |
+| `tools/build.py` and `--check` | Passed, 66 generated files |
+| Unit tests | Passed, 138 tests, 6 of them in `tools/test_qa.py` |
+| `claude plugin validate --strict` for the package and the marketplace | Passed |
+| `bash tests/qa/smoke.sh` | Passed. Alias lost after reload in both sessions, Unavailable banner only in the first, invalid ref exited 1, no Delete request, four scoped screenshots, a trace and a video |
+| `NO_VIDEO=1 bash tests/qa/smoke.sh` | Passed with the same observations and no video file |
+| `PATH=/usr/bin:/bin bash tests/qa/smoke.sh` | Exited 127 with the BLOCKED message before any launch |
+| Session scope probe | A named session is visible and closable from any working directory. An unrelated session that was already open stayed open through every run |
 
-Neither model-driven client session nor paid evals ran. Agent decisions, redaction of final artifacts, budget enforcement and actual agent tool histories remain unverified. No agent report was generated. This record describes development checks only.
+Not run: a model-driven `qa` session in Codex or in Claude Code, and the paid `qa-*` evals. Agent decisions, budget enforcement, redaction of final artifacts and the agents' real tool histories are therefore unverified, and no agent-written report exists yet. The smoke test checks that media files exist and are not empty. Nobody reviewed their content.
 
 ## Offline checks
 
-From the checkout run the build and unit tests in [CONTRIBUTING.md](../../CONTRIBUTING.md). The QA tests exercise both packages, invocation gates, links, JSON examples, coverage arithmetic, blocked and exhausted runs, cross-links, replay evidence and invalid paths. No browser or model is required.
+From the checkout run the build and unit tests in [CONTRIBUTING.md](../../CONTRIBUTING.md). The QA tests exercise both packages, invocation gates, links, JSON examples, coverage arithmetic, blocked and exhausted runs, cross-links, replay evidence, invalid paths and agreement between report.md and the JSON pair. No browser or model is required.
 
 With Bash, Python 3, Microsoft playwright-cli and its browser already available, run these optional commands outside CI. On macOS the last command hides the usual npm bin directory for that process only. Expect exit 127 when playwright-cli is absent.
 

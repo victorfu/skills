@@ -35,7 +35,7 @@ done
 url=$(cat url)
 mkdir screenshots videos
 for round in first fresh; do
-  session="qa$-$RANDOM-$round"
+  session="qa-$$-$RANDOM-$round"
   cli=(playwright-cli -s="$session")
   "${cli[@]}" open "$url"
   "${cli[@]}" snapshot main --raw >base
