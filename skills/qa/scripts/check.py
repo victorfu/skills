@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 from urllib.parse import unquote
 
@@ -81,11 +82,21 @@ def moment(row, key):
     return parsed
 
 
+def regular(root, name):
+    """Refuse to read an artifact through a link or from a pipe, device or directory."""
+    try:
+        mode = os.lstat(root / name).st_mode
+    except OSError:
+        return  # missing or unreadable: reading it reports that
+    require(stat.S_ISREG(mode), f'{name} must be a regular file in the run directory, not a link or a special file')
+
+
 def load(root, name):
     def pairs(items):
         repeated = [key for key, count in Counter(key for key, _ in items).items() if count > 1]
         require(not repeated, f'{name} repeats the key {repeated[0] if repeated else ""}')
         return dict(items)
+    regular(root, name)
     try:
         data = json.loads((root / name).read_text(encoding='utf-8-sig'), object_pairs_hook=pairs)
     except OSError as error:
@@ -208,31 +219,40 @@ DEFINITION = rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+){
 
 
 def link_targets(blocks):
-    """Relative link targets as (shown, defined, every). Shown ones are inline links a reader
-    can see and follow: an image, or a link with text. Definitions and HTML tags are not."""
+    """Relative link targets as (shown, defined, every), then the remote targets a viewer would load.
+    Shown ones are inline links a reader can see and follow: an image, or a link with text.
+    Definitions and HTML tags are not."""
     # Code spans become a letter, so one can be link text but cannot hold a link. A span may
     # run over lines inside a paragraph. Escaped brackets cannot open or close a link.
     text = re.sub(r'(?s)(?<!\\)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)', 'x', blocks)
     text = text.replace('\\(', '%28').replace('\\)', '%29')
     text = re.sub(r'\\[\\\[\]<>]', 'x', text)
     defined = re.findall(DEFINITION, text)
-    shown, hidden, pending = [], [], [re.sub(DEFINITION, '', text)]
+    # A viewer loads an image when the report opens. A definition can stand behind one.
+    shown, hidden, loaded, pending = [], [], list(defined), [re.sub(DEFINITION, '', text)]
     while pending:
         for image, label, target in INLINE.findall(pending.pop()):
             (shown if image or label.strip() else hidden).append(target)
+            if image:
+                loaded.append(target)
             pending.append(label)  # an image inside the link text is a link of its own
-    for double, single, bare in re.findall(
-            r"""(?i)<[a-z][^<>]*?\s(?:src|href)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"'<>]+))""", text):
+    for tag, name, double, single, bare in re.findall(
+            r"""(?i)<([a-z][a-z0-9]*)[^<>]*?\s(src|srcset|poster|href)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"'<>]+))""", text):
         hidden.append(double or single or bare)
+        if name.lower() != 'href' or tag.lower() != 'a':  # only an anchor waits for a click
+            loaded.append(double or single or bare)
+
+    def plain(item):
+        return unquote((item[1:-1] if item.startswith('<') else item).strip().split('#')[0])
+
+    def remote(target):
+        # A scheme, or the //host form that borrows one, leaves the run directory.
+        return re.match(r'[a-zA-Z][a-zA-Z0-9+.-]*:|[/\\]{2}', target)
 
     def relative(items):
-        targets = set()
-        for item in items:
-            target = unquote((item[1:-1] if item.startswith('<') else item).split('#')[0])
-            if target and not re.match(r'[a-zA-Z][a-zA-Z0-9+.-]*:', target):
-                targets.add(target.removeprefix('./'))
-        return targets
-    return relative(shown), relative(defined), relative(shown + hidden + defined)
+        return {plain(item).removeprefix('./') for item in items if plain(item) and not remote(plain(item))}
+    external = {plain(item) for item in loaded if remote(plain(item))}
+    return relative(shown), relative(defined), relative(shown + hidden + defined), external
 
 
 def visible(line):
@@ -244,6 +264,7 @@ def visible(line):
 
 
 def check_report(root, coverage, issues, scenarios, findings, counts, fraction, evidence, placeholders):
+    regular(root, 'report.md')
     try:
         report = (root / 'report.md').read_text(encoding='utf-8-sig')
     except FileNotFoundError:
@@ -365,7 +386,11 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         require(re.match(rf' {{0,3}}#+\s+[*_`]*{re.escape(key)}[\W_]*{verdict}(?![A-Za-z0-9-])', titled[0]),
                 f'report.md heading for {key} must read "{key} · {verdict}" before the title')
 
-    shown, defined, targets = link_targets(blocks)
+    shown, defined, targets, external = link_targets(blocks)
+    # A viewer may fetch a remote image as soon as the report opens. The address itself can be
+    # sensitive, so it is not echoed.
+    require(not external, f'report.md has {len(external)} image or link definition target(s) outside the run '
+                          'directory. Write an address as plain text, a code span or an ordinary link')
     for name in evidence:
         require(name in shown, f'report.md does not link {name} with an inline image or a link that has text')
     for target in sorted(targets):
