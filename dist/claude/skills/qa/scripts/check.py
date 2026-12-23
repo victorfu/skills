@@ -143,34 +143,40 @@ SPAN = r'(?<!\\)(`+)(?!`).*?(?<!`)\1(?!`)'
 
 def quotations_removed(report):
     """The report without fenced blocks, indented code blocks and HTML comments."""
-    kept, fence, listed, blank, code = [], None, False, True, False
+    # inset is where the current list item's text starts, or 0 outside a list.
+    kept, fence, inset, blank, code = [], None, 0, True, False
     for line in report.split('\n'):
         line = line.rstrip('\r')
         indented = re.match(r' {0,3}\t| {4}', line)
-        # A fence may sit inside a blockquote, and only a list item lets it sit deeper than three spaces.
-        marker = re.match(r'((?:[ \t]*>)*)[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})(.*)', line)
+        # A fence may sit inside a blockquote or open on a list-marker line, and only a list
+        # item lets it sit deeper than three spaces. A closing fence carries no list marker.
+        marker = re.match(r'((?:[ \t]*>)*)[ \t]*((?:(?:[-*+]|\d+[.)])[ \t]+)*)(`{3,}|~{3,})(.*)', line)
         if fence:
-            if (marker and bool(marker[1]) == fence[1] and marker[2][0] == fence[0][0]
-                    and len(marker[2]) >= len(fence[0]) and not marker[3].strip()):
+            if (marker and bool(marker[1]) == fence[1] and not marker[2] and marker[3][0] == fence[0][0]
+                    and len(marker[3]) >= len(fence[0]) and not marker[4].strip()):
                 fence = None
             kept.append('')
-        elif not line.strip():
+            continue
+        if not line.strip():
             blank = True
             kept.append('')
             continue
-        elif indented and not listed and (blank or code):
+        item = re.match(r'([ \t]*(?:[-*+]|\d+[.)])[ \t]+)' if inset else r'( {0,3}(?:[-*+]|\d+[.)])[ \t]+)', line)
+        lead = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip(' '))
+        if item:
+            inset = len(item[1].expandtabs(4))
+        elif blank and lead < inset:
+            inset = 0  # after a blank line, text left of the item's own text ends the list
+        if indented and not inset and (blank or code):
             # Indented code starts after a blank line. Under a list item it is a continuation.
             code = True
             kept.append('')
-        elif marker and (listed or not indented) and not (marker[2][0] == '`' and '`' in marker[3]):
+        elif marker and (inset or not indented) and not (marker[3][0] == '`' and '`' in marker[4]):
             # A backtick fence cannot carry backticks after it. That line is a code span.
-            fence = (marker[2], bool(marker[1]))
+            fence = (marker[3], bool(marker[1]))
             kept.append('')
         else:
             code = False
-            if not indented:
-                # A list item lasts through its wrapped lines, until other text follows a blank line.
-                listed = bool(re.match(r' {0,3}(?:[-*+]|\d+[.)])\s', line)) or listed and not blank
             kept.append(line)
         # Indented code cannot interrupt a paragraph, but it can follow a heading directly.
         blank = bool(re.match(r' {0,3}(?:#|(?:=+|-+)[ \t]*$)', line))
@@ -223,6 +229,14 @@ def link_targets(blocks):
     return relative(shown), relative(defined), relative(shown + hidden + defined)
 
 
+def visible(line):
+    """The line with each link reduced to the text a reader sees."""
+    for _ in range(3):  # an image inside a link inside a cell
+        line = INLINE.sub(lambda match: match[2], line)
+        line = re.sub(r'!?\[([^\[\]\n]*)\]\[[^\[\]\n]*\]', r'\1', line)
+    return re.sub(r'(?<!\\)\[([^\[\]\n]*)\](?![(\[:])', r'\1', line)
+
+
 def check_report(root, coverage, issues, scenarios, findings, counts, fraction, evidence, placeholders):
     try:
         report = (root / 'report.md').read_text(encoding='utf-8-sig')
@@ -246,7 +260,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
                 or any(placeholder in value and value.strip() != placeholder for value in quoted),
                 f'report.md still holds the template placeholder {placeholder}')
     require(mentions(coverage['run_id'], report), f'report.md does not mention the run ID {coverage["run_id"]}')
-    lines = blocks.split('\n')
+    lines = [visible(line) for line in blocks.split('\n')]
     state = coverage['run_status']
     body = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith('#')]
     require(body and re.match(rf'[*_`]*{state}(?![A-Za-z0-9-])', body[0]),
@@ -319,8 +333,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
             while first and lines[first - 1].strip() and not re.match(r' {0,3}(?:#|[-=]+[ \t]*$)', lines[first - 1]):
                 first -= 1
             line = '# ' + ' '.join(part.strip() for part in lines[first:number + 1])
-        # A reader sees a link's text, not its brackets.
-        titles.append(re.sub(r'!?\[([^\[\]]*)\]\([^()]*\)', r'\1', line) if re.match(r' {0,3}#', line) else line)
+        titles.append(line)
     heads = {}
     for line in titles:
         match = re.match(rf' {{0,3}}#+\s+[*_`]*([A-Za-z0-9_-]+)(?![A-Za-z0-9_-])([^A-Za-z0-9\n]*)'
