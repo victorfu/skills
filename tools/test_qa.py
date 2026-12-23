@@ -566,6 +566,8 @@ class CheckerTests(unittest.TestCase):
                        '> ```\n> quoted\n\n![s](https://example.test/a.png)\n\n> ```',
                        '<!-- note\n\n-->![s](https://example.test/a.png)<!-- -->',
                        '![status][logo]\n\n- [logo]: https://example.test/pixel',
+                       '![shot](coverage.json)\n\na. [shot]: https://example.test/p',
+                       '![shot](coverage.json)\n\n#. [shot]:\n   &#104;ttps://example.test/p',
                        '![x](< //example.test/p>)', '![x](<\t//example.test/p>)', '![x](\u00a0//example.test/p)',
                        '![x](coverage.json#\x7f)\n\n[x]: https://example.test/p',
                        '![A  shot](coverage.json)\n\n- [a SHOT]: https://example.test/p',

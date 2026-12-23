@@ -257,7 +257,10 @@ def loads(report):
         # Whatever stops an image from being read as one, it then borrows a definition of its label.
         if image and image[1].strip():
             label = r'\s+'.join(map(re.escape, image[1].split()))
-            odd += bool(re.search(rf'(?im)^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[\s*{label}\s*\]:', report))
+            odd += bool(re.search(
+                # At the start of a line or list item, or anywhere when an address seems to follow.
+                rf'(?im)^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[\s*{label}\s*\]:|\[\s*{label}\s*\]:[\s>]*\S*[:/\\&]',
+                report))
     for start in re.finditer(r'<[a-zA-Z]', report):
         # A link address in angle brackets is no tag as long as it holds no "=".
         address = re.search(r'\](?:\(|:[ \t]*)$', report[max(0, start.start() - 40):start.start()]) \
