@@ -595,7 +595,9 @@ class CheckerTests(unittest.TestCase):
                 self.reject(outside, add(remote))
         last = len((Run(Path()).markdown() + '\n').splitlines())
         self.reject(f'at line {last + 1}, {last + 3}.', add('<img src=x>\n\n![x]'))
-        for inert in ('Console showed `Map<string, number>`, sent by <qa@example.test> on `<iPhone 15>`.',
+        for inert in ('## Comparing `` and `\nThe page showed `[Retry](missing)`.',
+                      '- a ` tick\n- then `[Retry](missing)`', '`code [Retry](missing)\nover lines`',
+                      'Console showed `Map<string, number>`, sent by <qa@example.test> on `<iPhone 15>`.',
                       'Shown when a <b> or `x <y>` holds, query a=1. <https://example.test/?a=1>',
                       '![shot](coverage.json)\n\nObserved [shot]: unavailable.',
                       'Press `<button>`, then <br> and <https://example.test/>, with 3 < 5 and a<=b.',
@@ -864,7 +866,8 @@ class CheckerTests(unittest.TestCase):
     def test_hostile_text_does_not_stall_the_checker(self):
         # Run.check has a timeout, and the first of these once took minutes.
         for text in (' '.join('`' * size for size in range(1, 250)), '` a ' * 20000, '[a](x "' * 20000,
-                     '[' * 20000, '<!-- ' * 20000, 'line\n---\n' * 20000):
+                     '[' * 90000, '<!-- ' * 18000, 'line\n---\n' * 10000,
+                     '![x](coverage.json) Observed [x]:' + '>' * 90000, '<a ' * 30000, '![a](coverage.json)\n' * 4500):
             with self.subTest(text=text[:12]):
                 self.accept(lambda run: setattr(run, 'report', run.markdown() + '\n' + text + '\n'))
 

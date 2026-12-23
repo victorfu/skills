@@ -3,6 +3,7 @@
 Exit 0 prints a JSON summary. Exit 1 names the first inconsistency in the run's files.
 Exit 2 means the checker could not run. A traceback is a checker bug, never a data error.
 """
+from bisect import bisect
 from collections import Counter
 from datetime import datetime
 import errno
@@ -250,36 +251,47 @@ HARMLESS = re.compile(rf"""(?i)<a href="[^"<>\n]*">|<[a-z][a-z0-9+.-]+:[^\s<>]*>
 
 def loads(report):
     """The lines that could fetch something from outside the run directory when it opens."""
-    found = []
+    found, borrowed = [], {}
     for start in re.finditer(r'!\[', report):
         image = IMAGE.match(report, start.start())
         address = unquote(image[2] or image[3]) if image else '/'
         odd = address[0] in '/\\' or ':' in address
         # Whatever stops an image from being read as one, it then borrows a definition of its label.
-        if image and image[1].strip():
-            label = r'\s+'.join(map(re.escape, image[1].split()))
-            odd = odd or re.search(
-                # At the start of a line or list item, or anywhere when an address seems to follow.
-                rf'(?im)^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[\s*{label}\s*\]:|\[\s*{label}\s*\]:[\s>]*\S*[:/\\&]',
-                report)
-        if odd:
+        label = r'\s+'.join(map(re.escape, image[1].split())) if image else ''
+        if label and label not in borrowed:
+            # At the start of a line or list item, or anywhere when an address seems to follow.
+            borrowed[label] = bool(re.search(
+                rf'(?im)^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[\s*{label}\s*\]:'
+                rf'|\[\s*{label}\s*\]:[\s>]*(?=[^\s>])\S*[:/\\&]', report))
+        if odd or label and borrowed[label]:
             found.append(start.start())
     # A blockquote marker is no end of a tag that runs over lines. Blanks keep every position.
     flat = re.sub(r'(?m)^[ \t>]+', lambda match: ' ' * len(match[0]), report)
     # The first ">" ends a tag unless it sits in a quoted value, and that has a "=" before it.
-    for tag in re.finditer(r'(?i)<(?:style|script)|<[a-z][^>=]*=', flat):
-        if not HARMLESS.match(report, tag.start()):
-            found.append(tag.start())
-    return sorted({report.count('\n', 0, at) + 1 for at in found})
+    opened = []
+    for mark in re.finditer(r'(?i)<(style|script)|<[a-z]|=|>', flat):
+        if mark[0] == '>':
+            opened = []
+        elif mark[1]:
+            found.append(mark.start())
+        elif mark[0] != '=':
+            opened.append(mark.start())
+        else:
+            found += [at for at in opened if not HARMLESS.match(report, at)]
+            opened = []
+    ends = [match.start() for match in re.finditer('\n', report)]
+    return sorted({bisect(ends, at) + 1 for at in found})
 
 
 def link_targets(blocks):
     """Relative link targets as (shown, defined, every).
     Shown ones are inline links a reader can see and follow: an image, or a link with text.
     Definitions and HTML tags are not."""
-    # Code spans become a letter, so one can be link text but cannot hold a link. A span may
-    # run over lines inside a paragraph. Escaped brackets cannot open or close a link.
-    text = re.sub('(?s)' + TICKS + r'(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)', 'x', blocks)
+    # Code spans become a letter, so one can be link text but cannot hold a link. A span may run
+    # over lines of a paragraph, but not into a heading, table row or list item, or out of one.
+    text = re.sub(r'(?m)^( {0,3}#.*|[ \t]*\|.*)$', r'\n\1\n', blocks)
+    text = re.sub(r'(?m)^(?=[ \t]*(?:[-*+]|\d+[.)])[ \t])', '\n', text)
+    text = re.sub('(?s)' + TICKS + r'(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)', 'x', text)
     text = text.replace('\\(', '%28').replace('\\)', '%29')
     text = re.sub(r'\\[\\\[\]<>!]', 'x', text)
     defined = re.findall(DEFINITION, text)
