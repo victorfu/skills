@@ -595,7 +595,9 @@ class CheckerTests(unittest.TestCase):
                 self.reject(outside, add(remote))
         last = len((Run(Path()).markdown() + '\n').splitlines())
         self.reject(f'at line {last + 1}, {last + 3}.', add('<img src=x>\n\n![x]'))
-        for inert in ('## Comparing `` and `\nThe page showed `[Retry](missing)`.',
+        for inert in ('Comparing `` and `\n---\nThe page showed `[Retry](missing)`.',
+                      '> ## Comparing `\n> The page showed `[Retry](missing)`.',
+                      '## Comparing `` and `\nThe page showed `[Retry](missing)`.',
                       '- a ` tick\n- then `[Retry](missing)`', '`code [Retry](missing)\nover lines`',
                       'Console showed `Map<string, number>`, sent by <qa@example.test> on `<iPhone 15>`.',
                       'Shown when a <b> or `x <y>` holds, query a=1. <https://example.test/?a=1>',
@@ -671,6 +673,7 @@ class CheckerTests(unittest.TestCase):
                       lambda name: f'![]({name})', lambda name: f'[`{name}`]({name})',
                       lambda name: f'[\\[proof\\]]({name})', lambda name: f'[the proof\nof it]({name})',
                       lambda name: f'A stray <!-- marker, then [proof]({name})', lambda name: f'[proof]( {name} (title) )',
+                      lambda name: f'[Screen for issue\n#123]({name})', lambda name: f'[Screen for step\n2. Retry]({name})',
                       lambda name: f'[proof]({name} "title")', lambda name: f'[proof](<{name}>)',
                       ):
             with self.subTest(style=style('x')):
@@ -867,7 +870,8 @@ class CheckerTests(unittest.TestCase):
         # Run.check has a timeout, and the first of these once took minutes.
         for text in (' '.join('`' * size for size in range(1, 250)), '` a ' * 20000, '[a](x "' * 20000,
                      '[' * 90000, '<!-- ' * 18000, 'line\n---\n' * 10000,
-                     '![x](coverage.json) Observed [x]:' + '>' * 90000, '<a ' * 30000, '![a](coverage.json)\n' * 4500):
+                     '![x](coverage.json) Observed [x]:' + '>' * 90000, '<a ' * 30000, '![a](coverage.json)\n' * 4500,
+                     '\n[' * 17000 + ''.join(f'\n![a{number}](coverage.json)' for number in range(2500))):
             with self.subTest(text=text[:12]):
                 self.accept(lambda run: setattr(run, 'report', run.markdown() + '\n' + text + '\n'))
 
