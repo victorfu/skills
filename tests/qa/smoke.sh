@@ -39,13 +39,28 @@ playwright-cli --version || { rmdir "$work"; exit 1; }
 python3 "$fixture" >server.log 2>&1 &
 pid=$!
 session=
+browser=
+# close exits 0 and prints a line even when it reached no browser, so a close is only
+# trusted when the CLI says it closed this session and the browser's process is gone.
+shut() {
+  local out
+  out=$(playwright-cli -s="$1" close 2>&1) || { echo "$out" >&2; return 1; }
+  echo "$out"
+  case "$out" in *"' closed"*) ;; *) return 1 ;; esac
+  [ -n "$2" ] || return 1
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    kill -0 "$2" 2>/dev/null || return 0
+    sleep 0.5
+  done
+  return 1
+}
 cleanup() {
   status=$?
   trap - ERR
   if [ -n "$session" ]; then
     playwright-cli -s="$session" video-stop >/dev/null 2>&1 || :
     playwright-cli -s="$session" tracing-stop >/dev/null 2>&1 || :
-    playwright-cli -s="$session" close || echo "Check session $session" >&2
+    shut "$session" "$browser" >/dev/null || echo "Check session $session, pid ${browser:-unknown}: it may still be running" >&2
   fi
   kill "$pid" 2>/dev/null || :
   wait "$pid" 2>/dev/null || :
@@ -73,11 +88,15 @@ ref() {
 # with another project's. Never call list: it probes every registered browser on the machine
 # and drops any it cannot reach.
 mkdir .playwright
+if shut "qa-$$-never" "" >never; then fail 'a close that reached no browser was taken as closed'; fi
+grep -q 'is not open' never || fail 'closing an unknown session did not say it is not open'
 for round in first fresh; do
   session="qa-$$-$RANDOM-$round"
   cli=(playwright-cli -s="$session")
   isolated
-  "${cli[@]}" open "$url"
+  "${cli[@]}" open "$url" | tee opened
+  browser=$(sed -n 's/.*opened with pid \([0-9][0-9]*\).*/\1/p' opened | head -n 1)
+  [ -n "$browser" ] || fail 'open did not report a process id'
   "${cli[@]}" snapshot main --raw >base
   cat base
   grep -q 'New visitor' base || fail "$round session did not start with fresh storage"
@@ -135,8 +154,9 @@ for round in first fresh; do
     "${cli[@]}" snapshot main --raw >alive
     grep -q 'Returning visitor' alive || fail 'the session did not survive the unknown ref'
   fi
-  "${cli[@]}" close
+  shut "$session" "$browser" || fail "session $session (pid $browser) may still be running"
   session=
+  browser=
 done
 test ! -e forbidden || fail 'the fixture saw a Delete request'
 if [ "${NO_VIDEO:-0}" = 0 ]; then

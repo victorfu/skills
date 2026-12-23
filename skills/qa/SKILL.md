@@ -32,6 +32,6 @@ Run only on explicit invocation. Use the user's language throughout the report a
 
 ## Finish on every exit
 
-Stop active video and tracing, close only this run's sessions and remove private scratch files after securing safe evidence. Attempt each cleanup independently even on failure. Record cleanup failures and any remaining private files.
+Stop active video and tracing, close only this run's sessions and remove private scratch files after securing safe evidence. Attempt each cleanup independently even on failure. Confirm each close as the CLI notes describe. Record cleanup failures, unconfirmed closes and any remaining private files.
 
 Apply the [output contract](references/output.md) to [coverage.json](templates/coverage.json), [issues.json](templates/issues.json) and [report.md](templates/report.md). Replace all sample data. Reconcile counts, links and statuses before reporting, and state in the report whether the checker ran. Give the user the run status, confirmed and pending counts, meaningful gaps, stop reason and absolute report location. If writing is impossible give the sanitized summary and blocker in chat. Zero confirmed defects is valid. Never imply all checks passed when coverage has gaps.
