@@ -17,7 +17,8 @@ nothing in the PR can make it run code. Relative PATH entries are dropped for th
 same reason: claude starts in the worktree.
 
 Prints one JSON object, except with --print-prompt. review and refute: {"result",
-"error", "warnings", "claude"}, exit 0 only when result is set; 2 means the
+"error", "warnings", "claude"}, and for refute "retry", the claim ids that still
+need a verdict; exit 0 only when result is set; 2 means the
 input was rejected, 1 any later failure. --output holds an unfinished report, with
 claude's pid, until the run ends. setup: {"ready", ...}, exit 0 only when ready.
 Uses only the Python standard library; runs on Windows, macOS and Linux.
@@ -35,6 +36,9 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
+# The sibling script holds the rules that both hosts and both refutation directions share.
+from review_ledger import SEVERITIES, VERDICTS, check_claims, check_verdicts
+
 INLINE_DIFF_CHARS = 200_000
 # A larger diff is split into files that one Read call returns whole.
 PART_CHARS, PART_LINES, READ_LINE_CHARS = 40_000, 1_500, 2_000
@@ -43,11 +47,10 @@ LARGE_FILE_BYTES = 5_000_000
 # Shown by git diff only with this option when the PR's .gitmodules says ignore.
 DIFF_OPTIONS = ('--no-ext-diff', '--no-textconv', '--ignore-submodules=none')
 REQUIRED_FLAGS = ('--safe-mode', '--restricted', '--strict-mcp-config', '--json-schema')
-VERDICTS = ('CONFIRMED', 'REFUTED', 'UNCERTAIN')
 TOOLS = 'Read,Grep,Glob'
 # Files a project states its rules in, by name in any folder, and everything under .claude/rules/.
 RULE_NAMES = ('claude.md', 'claude.local.md', 'agents.md', 'agents.override.md')
-SEVERITY = {'type': 'string', 'enum': ['critical', 'high', 'medium', 'low']}
+SEVERITY = {'type': 'string', 'enum': list(SEVERITIES)}
 CONFIDENCE = {'type': 'string', 'enum': ['high', 'medium', 'low']}
 
 
@@ -121,6 +124,8 @@ Return exactly one verdict for every claim id:
 - CONFIRMED: you read every step from input to failure and found no such fact; describe the path
 - REFUTED: you found one; quote the file:line that shows it
 - UNCERTAIN: a step is in code you cannot read, or the code can be read both ways; say what evidence is missing
+Every verdict needs its evidence in words. An answer such as "ok" or "agreed", or one with no evidence, is not a
+verdict and is thrown away. UNCERTAIN needs no line number: name the missing fact.
 A wrong REFUTED lets a defect be merged, and a wrong CONFIRMED holds back a sound change. Do not guess: if you did
 not read the line that decides, the verdict is UNCERTAIN.
 Also say whether the pull request introduced the problem (yes, no if it existed before, or unclear). That a problem
@@ -381,14 +386,8 @@ def setup():
 
 
 def load_claims(path):
-    claims = json.loads(Path(path).read_text(encoding='utf-8-sig'))
-    if not isinstance(claims, list) or not claims or not all(isinstance(c, dict) and isinstance(c.get('id'), str) for c in claims):
-        fail('--claims must be a non-empty JSON list of objects with a string id')
-    if len({c['id'] for c in claims}) != len(claims):
-        fail('--claims contains duplicate ids')
-    if any('source' in c for c in claims):
-        fail('Remove "source" from the claims: the judge must not know who raised them')
-    return claims
+    # Only the five fields of a blind claim pass, so nothing about who raised it can reach the prompt.
+    return check_claims(json.loads(Path(path).read_text(encoding='utf-8-sig')))
 
 
 def build_prompt(args, cwd, claims, rules=()):
@@ -406,7 +405,8 @@ def build_prompt(args, cwd, claims, rules=()):
     return REVIEW_PROMPT.format(common=common, brief=brief or '(none)')
 
 
-def check_result(result, claims, schema, parts, warnings):
+def check_result(result, claims, schema, parts, report):
+    warnings = report['warnings']
     key = 'findings' if claims is None else 'verdicts'
     if not isinstance(result, dict):
         fail('Claude returned no structured result')
@@ -432,15 +432,12 @@ def check_result(result, claims, schema, parts, warnings):
         if not all(map(complete, result[key])):
             fail(f'Claude returned an incomplete entry in {key}')
         return
-    wanted = [claim['id'] for claim in claims]
-    usable = [v for v in result[key] if complete(v) and isinstance(v['id'], str) and v['verdict'] in VERDICTS]
-    got = [v['id'] for v in usable]
-    # A malformed verdict, one for an unknown id, or one of two for the same id cannot be trusted; the others stand.
-    result[key] = [v for v in usable if v['id'] in wanted and got.count(v['id']) == 1]
-    kept = [v['id'] for v in result[key]]
-    if not kept:
-        fail(f'Verdict ids do not match the claims: {got}')
-    missing = [name for name in wanted if name not in kept]
+    # A malformed verdict, one without a reason, or one of two for the same id cannot be trusted; the others stand.
+    result[key], missing, ignored = check_verdicts([claim['id'] for claim in claims], [result[key]])
+    if not result[key]:
+        fail('No usable verdict: the ids do not match the claims, or the verdicts give no evidence')
+    warnings += ignored
+    report['retry'] = missing
     if missing:
         warnings.append(f'No usable verdict for: {", ".join(missing)}')
 
@@ -547,7 +544,7 @@ def run_claude(args, cwd, prompt, schema, claims, report):
             fail('Claude was not allowed to read the diff files, so it did not see the whole change')
         if denials:
             report['warnings'].append(f'Claude was denied {len(denials)} tool call(s), so it may not have read everything it wanted')
-        check_result(reply.get('structured_output'), claims, schema, parts, report['warnings'])
+        check_result(reply.get('structured_output'), claims, schema, parts, report)
         if claims is None:
             check_locations(cwd, reply['structured_output']['findings'], report['warnings'])
         report.update(result=reply['structured_output'], error=None)

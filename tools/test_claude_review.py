@@ -18,7 +18,7 @@ import claude_review
 
 SCRIPT = ROOT / 'skills/pr-cross-review/scripts/claude_review.py'
 REVIEW = {'summary': 's', 'findings': [], 'not_checked': []}
-CLAIMS = [{'id': 'A1', 'severity': 'high', 'location': 'a.txt:1', 'claim': 'breaks', 'failure_scenario': 'x'}]
+CLAIMS = [{'id': 'F-001', 'severity': 'high', 'location': 'a.txt:1', 'claim': 'breaks', 'failure_scenario': 'x'}]
 
 
 def verdict(claim_id):
@@ -158,7 +158,7 @@ class ClaudeReviewTests(unittest.TestCase):
         for extra in ((), ('--print-prompt',)):
             with self.subTest(extra):
                 _, text, calls = self.run_script('refute', '--cwd', str(self.repo), '--base', base, '--claims', path,
-                                                 *extra, answer=reply({'verdicts': [verdict('A1')]}))
+                                                 *extra, answer=reply({'verdicts': [verdict('F-001')]}))
                 self.assertIn(listed, calls[0]['prompt'] if calls else text)
 
     def test_prompts_ask_for_confidence_and_keep_secrets_out(self):
@@ -166,7 +166,7 @@ class ClaudeReviewTests(unittest.TestCase):
         for expected in ('Do not copy a secret value', 'medium: one step is inferred'):
             self.assertIn(expected, calls[0]['prompt'])
         self.assertIn('confidence', claude_review.REVIEW_SCHEMA['properties']['findings']['items']['required'])
-        _, _, calls = self.refute(CLAIMS, answer=reply({'verdicts': [verdict('A1')]}))
+        _, _, calls = self.refute(CLAIMS, answer=reply({'verdicts': [verdict('F-001')]}))
         for expected in ('Do not copy a secret value', 'A wrong REFUTED lets a defect be merged',
                          'the verdict is UNCERTAIN', 'severity it would have if it were true'):
             self.assertIn(expected, calls[0]['prompt'])
@@ -408,33 +408,59 @@ class ClaudeReviewTests(unittest.TestCase):
         self.assertEqual(json.loads(text)['result'], REVIEW)
 
     def test_refute_needs_one_verdict_per_claim(self):
-        code, _, calls = self.refute(CLAIMS, answer=reply({'verdicts': [verdict('A1')]}))
+        code, _, calls = self.refute(CLAIMS, answer=reply({'verdicts': [verdict('F-001')]}))
         self.assertEqual(code, 0)
         self.assertEqual(calls[0]['command'], self.expected_command(claude_review.REFUTE_SCHEMA))
-        self.assertIn('"id": "A1"', calls[0]['prompt'])
-        for ids in ([], ['A2'], ['A1', 'A1']):
+        self.assertIn('"id": "F-001"', calls[0]['prompt'])
+        for ids in ([], ['F-002'], ['F-001', 'F-001']):
             with self.subTest(ids):
                 code, text, _ = self.refute(CLAIMS, answer=reply({'verdicts': [verdict(i) for i in ids]}))
                 self.assertEqual(code, 1)
-                self.assertIn('do not match', json.loads(text)['error'])
-        for verdicts in (['A1'], [{'id': 'A1'}]):
+                self.assertIn('No usable verdict', json.loads(text)['error'])
+        for verdicts in (['F-001'], [{'id': 'F-001'}]):
             with self.subTest(verdicts):
                 code, text, _ = self.refute(CLAIMS, answer=reply({'verdicts': verdicts}))
                 self.assertEqual((code, json.loads(text)['result']), (1, None))
 
     def test_refute_keeps_the_usable_verdicts_and_names_the_rest(self):
-        claims = [{**CLAIMS[0], 'id': name} for name in ('A1', 'A2', 'A3')]
-        given = [verdict('A1'), verdict('A2'), verdict('A2'), verdict('B9')]
+        claims = [{**CLAIMS[0], 'id': name} for name in ('F-001', 'F-002', 'F-003')]
+        given = [verdict('F-001'), verdict('F-002'), verdict('F-002'), verdict('B9')]
         code, text, _ = self.refute(claims, answer=reply({'verdicts': given}))
         report = json.loads(text)
         self.assertEqual(code, 0)
-        self.assertEqual(report['result']['verdicts'], [verdict('A1')])
-        self.assertEqual(report['warnings'], ['No usable verdict for: A2, A3'])
+        self.assertEqual(report['result']['verdicts'], [verdict('F-001')])
+        self.assertEqual(report['retry'], ['F-002', 'F-003'])
+        self.assertEqual(len(report['warnings']), 2)
+        self.assertIn('B9', report['warnings'][0])
+        self.assertEqual(report['warnings'][1], 'No usable verdict for: F-002, F-003')
         # A malformed entry costs only its own claim.
-        given = [verdict('A1'), {'id': 'A2'}, None, {**verdict('A3'), 'verdict': None}]
+        given = [verdict('F-001'), {'id': 'F-002'}, None, {**verdict('F-003'), 'verdict': None}]
         code, text, _ = self.refute(claims, answer=reply({'verdicts': given}))
-        self.assertEqual((code, json.loads(text)['result']['verdicts']), (0, [verdict('A1')]))
-        self.assertEqual(json.loads(text)['warnings'], ['No usable verdict for: A2, A3'])
+        self.assertEqual((code, json.loads(text)['result']['verdicts']), (0, [verdict('F-001')]))
+        self.assertEqual(json.loads(text)['warnings'], ['No usable verdict for: F-002, F-003'])
+
+    def test_a_verdict_without_evidence_is_no_verdict(self):
+        claims = [{**CLAIMS[0], 'id': f'F-00{number}'} for number in (1, 2, 3, 4, 5)]
+        given = [verdict('F-001'), {**verdict('F-002'), 'evidence': '  '}, {**verdict('F-003'), 'evidence': 'OK.'},
+                 {**verdict('F-004'), 'evidence': None}, {**verdict('F-005'), 'evidence': '同意', 'extra': 'dropped'}]
+        code, text, _ = self.refute(claims, answer=reply({'verdicts': given}))
+        report = json.loads(text)
+        self.assertEqual((code, report['result']['verdicts']), (0, [verdict('F-001')]))
+        self.assertEqual(report['retry'], ['F-002', 'F-003', 'F-004', 'F-005'])
+        code, text, _ = self.refute(claims, answer=reply({'verdicts': given[1:]}))
+        self.assertEqual((code, json.loads(text)['result']), (1, None))
+
+    def test_only_the_five_claim_fields_reach_the_refuter(self):
+        for extra in ({'confidence': 'low'}, {'model': 'claude-x'}, {'raw': ['C1']}, {'location': {'file': 'a.txt', 'by': 'codex'}},
+                      {'id': 'codex-1'}, {'severity': 'urgent'}, {'claim': ''}):
+            with self.subTest(extra):
+                for more in ((), ('--print-prompt',)):
+                    code, text, calls = self.refute([{**CLAIMS[0], **extra}], *more)
+                    self.assertEqual((code, calls), (2, []))
+        code, text, _ = self.refute(CLAIMS, '--print-prompt')
+        sent = json.loads(text[text.rindex('<claims>') + 8:text.rindex('</claims>')])
+        self.assertEqual(sent, CLAIMS)
+        self.assertEqual(sorted(sent[0]), ['claim', 'failure_scenario', 'id', 'location', 'severity'])
 
     def test_nothing_is_sent_to_a_destination_the_user_did_not_agree_to(self):
         for args in (('--destination', 'Anthropic'), ('--destination', 'provider bedrock through gateway.example')):

@@ -58,13 +58,19 @@ Skip the aspects the diff does not touch.
 
 ## Refute
 
-- **Claude's findings → Codex.** Write the refutation brief, with the diff command from section 1 of the skill, to a file and run it in the background (without `--write`, the task is read-only). Ask for one line per claim id. The answer is in `.rawOutput`. If the command exits non-zero, `.status` is not 0 or `.rawOutput` is empty, the run failed, even if there is some text; the JSON does not say why.
+`<skill-dir>/scripts/review_ledger.py` writes the blind claims and checks the answers, as section 3 of the skill shows. It needs Python 3.10 or later (`py -3` on Windows). Without Python, do both by hand under the same rules and say so in the report.
+
+- **Claude's findings → Codex.** Write the refutation brief to a file: the diff command from section 1 of the skill, the instructions of section 3 and the content of `claims-for-codex.json`. Run it in the background (without `--write`, the task is read-only). The answer is in `.rawOutput`. If the command exits non-zero, `.status` is not 0 or `.rawOutput` is empty, the run failed, even if there is some text; the JSON does not say why.
 
   ```bash
   node "<companion>" task --fresh --json --cwd "<worktree>" --prompt-file "<scratchpad>/codex-refute.md" > "<scratchpad>/codex-refute.json"
   ```
 
-- **Codex's findings → Claude.** Use a fresh `general-purpose` agent, so the judge is not anchored on this conversation. One agent can take all of them; split only when there are many in unrelated areas.
+  Check it with `review_ledger.py verdicts --claims "<scratchpad>/claims-for-codex.json" --answer "<scratchpad>/codex-refute.json"`: the helper reads the verdicts out of `.rawOutput` itself. For a retry, write a claims file with only the `retry` entries, unchanged, run the task again with `--fresh` into a second file, and give both files as `--answer`.
+
+- **Codex's findings → Claude.** Use a fresh `general-purpose` agent, so the judge is not anchored on this conversation. Give it the same brief with the content of `claims-for-claude.json`, and nothing from the ledger or from this conversation. One agent can take all of them; split only when there are many in unrelated areas. Save its reply to a file with the Write tool, exactly as it came, and check it with the same `verdicts` command; retry the same way with a new agent.
+
+What the helper enforces in both directions: only the five claim fields go out, and a verdict counts only with a known id, valid values and evidence that gives a reason. What stays with you: that nothing else from the ledger is in the brief, and whether the evidence supports the verdict (section 4).
 
 ## Clean up
 

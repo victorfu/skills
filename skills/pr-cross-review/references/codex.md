@@ -52,17 +52,23 @@ Do not review the PR yourself in place of the subagent: you arbitrate later. Do 
 
 ## Refute
 
-Write each side's findings to a JSON file, a list of `{"id", "severity", "location", "claim", "failure_scenario"}` without the source or the confidence.
+Write the claims files with `review_ledger.py claims`, as section 3 of the skill shows. `claude_review.py` refuses a claims file with any field but the five, so nothing else from the ledger can reach either prompt.
 
 - **Codex's findings → Claude**:
 
   ```bash
-  python3 "<skill-dir>/scripts/claude_review.py" refute --cwd "<worktree>" --base <BASE_SHA> --claims "<scratchpad>/codex-claims.json" --destination "<destination>" --output "<scratchpad>/claude-refute.json"
+  python3 "<skill-dir>/scripts/claude_review.py" refute --cwd "<worktree>" --base <BASE_SHA> --claims "<scratchpad>/claims-for-claude.json" --destination "<destination>" --output "<scratchpad>/claude-refute.json"
   ```
 
-  Verdicts are in `.result.verdicts`; failures show as in the review. When some claims got no usable verdict, the run still succeeds with the others and `.warnings` names the ids to retry.
+  The script applies the same check as `review_ledger.py verdicts`: the usable verdicts are in `.result.verdicts`, and `.retry` names the claims that got none; failures show as in the review. For a retry, write a claims file with only the `.retry` entries, unchanged, and run the command again with another `--output`. Then merge the two:
 
-- **Claude's findings → Codex**: run the same command with `--claims "<scratchpad>/claude-claims.json" --print-prompt` and without `--output`, save what it prints, and give it to a new fresh subagent (or `codex exec`) as above. Do not reuse the reviewing subagent.
+  ```bash
+  python3 "<skill-dir>/scripts/review_ledger.py" verdicts --claims "<scratchpad>/claims-for-claude.json" --answer "<scratchpad>/claude-refute.json" --answer "<scratchpad>/claude-refute-2.json"
+  ```
+
+- **Claude's findings → Codex**: run the `refute` command with `--claims "<scratchpad>/claims-for-codex.json" --print-prompt` and without `--output`, save what it prints, and give it to a new fresh subagent (or `codex exec`) as above. Do not reuse the reviewing subagent. Save its reply to a file exactly as it came and check it with `review_ledger.py verdicts`; retry the same way with another new subagent.
+
+What the scripts enforce in both directions: only the five claim fields go out, and a verdict counts only with a known id, valid values and evidence that gives a reason. What stays with you: that the subagent gets nothing but the printed prompt, and whether the evidence supports the verdict (section 4).
 
 Skip a direction that has no findings.
 
