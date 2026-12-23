@@ -595,7 +595,13 @@ class CheckerTests(unittest.TestCase):
                 self.reject(outside, add(remote))
         last = len((Run(Path()).markdown() + '\n').splitlines())
         self.reject(f'at line {last + 1}, {last + 3}.', add('<img src=x>\n\n![x]'))
-        for inert in ('Comparing `` and `\n---\nThe page showed `[Retry](missing)`.',
+        for ending in ('\n', '\r\n', '\r'):
+            with self.subTest(ending=ending):
+                self.reject(outside, lambda run: setattr(run, 'report', (
+                    run.markdown() + f'\n> <img{ending}> src="https://example.test/p">\n').encode()))
+                self.accept(lambda run: setattr(run, 'report', run.markdown().replace('\n', ending).encode()))
+        for inert in ('- > ## Comparing `` and `\n  > The page showed `[Retry](missing)`.',
+                      'Comparing `` and `\n---\nThe page showed `[Retry](missing)`.',
                       '> ## Comparing `\n> The page showed `[Retry](missing)`.',
                       '## Comparing `` and `\nThe page showed `[Retry](missing)`.',
                       '- a ` tick\n- then `[Retry](missing)`', '`code [Retry](missing)\nover lines`',

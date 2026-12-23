@@ -103,7 +103,8 @@ def read(root, name):
         os.close(handle)
         raise Invalid(special)
     with os.fdopen(handle, 'rb') as file:
-        return file.read().decode('utf-8-sig')
+        # Markdown ends a line at any of the three forms, so the rules only need to know one.
+        return file.read().decode('utf-8-sig').replace('\r\n', '\n').replace('\r', '\n')
 
 
 def load(root, name):
@@ -174,7 +175,6 @@ def quotations_removed(report):
     # insets holds where the text of each open list item starts, outermost first.
     kept, fence, insets, blank, code = [], None, [], True, False
     for line in report.split('\n'):
-        line = line.rstrip('\r')
         indented = re.match(r' {0,3}\t| {4}', line)
         # A fence may sit inside a blockquote or open on a list-marker line, and only a list
         # item lets it sit deeper than three spaces. A closing fence carries no list marker.
@@ -290,7 +290,7 @@ def link_targets(blocks):
     # over lines of a paragraph, but not into or out of a heading, table row or list item. A NUL
     # marks those edges while spans are matched.
     text = blocks.replace('\0', '')
-    text = re.sub(r'(?m)^([ \t>]*(?:#{1,6}[ \t]|\|).*|[ \t>]*(?:=+|-+)[ \t]*)$', '\0\\1\0', text)
+    text = re.sub(r'(?m)^((?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*(?:#{1,6}[ \t]|\|).*|[ \t>]*(?:=+|-+)[ \t]*)$', '\0\\1\0', text)
     text = re.sub(r'(?m)^(?=[ \t>]*(?:[-*+]|\d+[.)])[ \t])', '\0', text)
     text = re.sub('(?s)' + TICKS + r'(?:(?!\n[ \t]*\n)[^\0])*?(?<!`)\1(?!`)', 'x', text).replace('\0', '')
     text = text.replace('\\(', '%28').replace('\\)', '%29')
