@@ -5,6 +5,7 @@ Exit 2 means the checker could not run. A traceback is a checker bug, never a da
 """
 from collections import Counter
 from datetime import datetime
+import html
 import json
 import math
 import os
@@ -105,8 +106,8 @@ def index(rows, names, kind):
     for row in rows:
         require(isinstance(row, dict), f'{kind} entries must be objects')
         key = row.get('id')
-        require(isinstance(key, str) and re.fullmatch(r'[A-Za-z0-9_-]+', key),
-                f'{kind} ID must use only letters, digits, hyphen and underscore')
+        require(isinstance(key, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', key),
+                f'{kind} ID must start with a letter or digit and use only letters, digits, hyphen and underscore')
         fields(row, names, f'{kind} {key}')
         require(key not in result, f'duplicate {kind} ID {key}')
         result[key] = row
@@ -143,17 +144,20 @@ SPAN = r'(?<!\\)(`+)(?!`).*?(?<!`)\1(?!`)'
 
 def quotations_removed(report):
     """The report without fenced blocks, indented code blocks and HTML comments."""
-    # inset is where the current list item's text starts, or 0 outside a list.
-    kept, fence, inset, blank, code = [], None, 0, True, False
+    # insets holds where the text of each open list item starts, outermost first.
+    kept, fence, insets, blank, code = [], None, [], True, False
     for line in report.split('\n'):
         line = line.rstrip('\r')
         indented = re.match(r' {0,3}\t| {4}', line)
         # A fence may sit inside a blockquote or open on a list-marker line, and only a list
         # item lets it sit deeper than three spaces. A closing fence carries no list marker.
         marker = re.match(r'((?:[ \t]*>)*)[ \t]*((?:(?:[-*+]|\d+[.)])[ \t]+)*)(`{3,}|~{3,})(.*)', line)
+        lead = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip(' '))
         if fence:
+            # Four spaces deeper than the opening line is content, not a closing fence.
             if (marker and bool(marker[1]) == fence[1] and not marker[2] and marker[3][0] == fence[0][0]
-                    and len(marker[3]) >= len(fence[0]) and not marker[4].strip()):
+                    and len(marker[3]) >= len(fence[0]) and not marker[4].strip()
+                    and (marker[1] or lead < fence[2] + 4)):
                 fence = None
             kept.append('')
             continue
@@ -161,19 +165,21 @@ def quotations_removed(report):
             blank = True
             kept.append('')
             continue
-        item = re.match(r'([ \t]*(?:[-*+]|\d+[.)])[ \t]+)' if inset else r'( {0,3}(?:[-*+]|\d+[.)])[ \t]+)', line)
-        lead = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip(' '))
+        item = re.match(r'([ \t]*(?:[-*+]|\d+[.)])[ \t]+)' if insets else r'( {0,3}(?:[-*+]|\d+[.)])[ \t]+)', line)
+        if item or blank:
+            # A new item closes deeper ones. After a blank line, so does text left of an item's own text.
+            while insets and lead < insets[-1]:
+                insets.pop()
         if item:
-            inset = len(item[1].expandtabs(4))
-        elif blank and lead < inset:
-            inset = 0  # after a blank line, text left of the item's own text ends the list
+            insets.append(len(item[1].expandtabs(4)))
+        inset = bool(insets)
         if indented and not inset and (blank or code):
             # Indented code starts after a blank line. Under a list item it is a continuation.
             code = True
             kept.append('')
         elif marker and (inset or not indented) and not (marker[3][0] == '`' and '`' in marker[4]):
             # A backtick fence cannot carry backticks after it. That line is a code span.
-            fence = (marker[3], bool(marker[1]))
+            fence = (marker[3], bool(marker[1]), lead)
             kept.append('')
         else:
             code = False
@@ -197,7 +203,7 @@ def quotations_removed(report):
 LABEL = r'((?:[^\[\]\n]|\n(?![ \t]*\n)|\[[^\[\]\n]*\])*)'
 INNER = r'(?:\\.|[^{}\n\\]|\n(?![ \t]*\n))*'  # a title may wrap, but not across a blank line
 TITLE = rf"""(?:\s+(?:"{INNER.format('"')}"|'{INNER.format("'")}'|\({INNER.format('()')}\)))?"""
-INLINE = re.compile(rf'(!?)\[{LABEL}\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){TITLE}\s*\)')
+INLINE = re.compile(rf'(!?)\[{LABEL}\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\((?:[^()\s]|\([^()\s]*\))*\))+){TITLE}\s*\)')
 DEFINITION = rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+){TITLE}[ \t]*$'
 
 
@@ -234,7 +240,7 @@ def visible(line):
     for _ in range(3):  # an image inside a link inside a cell
         line = INLINE.sub(lambda match: match[2], line)
         line = re.sub(r'!?\[([^\[\]\n]*)\]\[[^\[\]\n]*\]', r'\1', line)
-    return re.sub(r'(?<!\\)\[([^\[\]\n]*)\](?![(\[:])', r'\1', line)
+    return html.unescape(re.sub(r'(?<!\\)\[([^\[\]\n]*)\](?![(\[:])', r'\1', line))
 
 
 def check_report(root, coverage, issues, scenarios, findings, counts, fraction, evidence, placeholders):
@@ -260,7 +266,8 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
                 or any(placeholder in value and value.strip() != placeholder for value in quoted),
                 f'report.md still holds the template placeholder {placeholder}')
     require(mentions(coverage['run_id'], report), f'report.md does not mention the run ID {coverage["run_id"]}')
-    lines = [visible(line) for line in blocks.split('\n')]
+    source = blocks.split('\n')
+    lines = [visible(line) for line in source]
     state = coverage['run_status']
     body = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith('#')]
     require(body and re.match(rf'[*_`]*{state}(?![A-Za-z0-9-])', body[0]),
@@ -286,16 +293,19 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
     def split(line):
         # Drop one outer pipe on each side. A second one is an empty cell and shifts the columns.
         inner = re.sub(r'(?<!\\)\|$', '', line.strip().removeprefix('|'))
-        return [cell.strip() for cell in re.split(r'(?<!\\)\|', inner)]
+        # A table splits at pipes before it reads links, so reduce links cell by cell.
+        return [visible(cell).strip() for cell in re.split(r'(?<!\\)\|', inner)]
 
     rows, width, tabled = {}, None, set()
-    for number, line in enumerate(lines):
+    for number, line in enumerate(source):
         pipes = len(re.findall(r'(?<!\\)\|', line))
-        below = ''.join(lines[number + 1:number + 2])
+        # Outside a table a pipe quoted in a code span is only text.
+        loose = len(re.findall(r'(?<!\\)\|', re.sub(SPAN, '', line)))
+        below = ''.join(source[number + 1:number + 2])
         heading = pipes and '|' in below and re.fullmatch(r'[ \t|:-]*-[ \t|:-]*', below)
         if not line.strip() or not pipes and not width:
             width = None  # a blank line ends a table, and so does a pipe-less line when no header set a width
-        if not line.strip() or not (line.lstrip().startswith('|') or pipes >= 4 or width or heading):
+        if not line.strip() or not (line.lstrip().startswith('|') or loose >= 4 or width or heading):
             continue  # not in a table, no leading pipe and too narrow to hold a status
         if width or heading:
             tabled.add(number)  # a real table row, so a line of dashes below it is no underline
