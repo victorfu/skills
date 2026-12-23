@@ -256,33 +256,32 @@ class Loads(HTMLParser):
 
 
 def loads(text):
-    """Remote addresses a viewer would fetch when it opens the text, by loose patterns: an image
-    whose address starts remote, whatever its label or the rest of the address looks like, a
-    definition, also inside a blockquote or split over two lines, and loading HTML attributes."""
+    """Remote addresses a viewer would fetch when it opens the text. Every image is followed
+    from its opening bracket to wherever its address starts, across line breaks and the
+    markers of a blockquote or list. A definition counts once any image could use one."""
     away = r'(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[/\\]{2}|%2[fF]%2[fF])'
-    found = set()
-    for match in re.finditer(rf'\]\(\s*<?\s*({away}[^\s)>]*)', text):
-        depth, at = 1, match.start()
-        while depth and at:  # walk back to the bracket that opens this label
-            at -= 1
-            depth += (text[at] == ']') - (text[at] == '[')
-        if not depth and text[at - 1:at] == '!':
-            found.add(match[1])
-    found.update(re.findall(
-        rf'(?m)^(?:[ \t]*>)*[ \t]*\[(?!\^)[^\]\n]+\]:[ \t]*(?:\n(?:[ \t]*>)*)?[ \t]*<?({away}\S*)', text))
-    # An image can also take its address from a definition, by a full, collapsed or shortcut
-    # reference. That definition may sit in a list item, and its label may start with a caret,
-    # so once such an image exists every remote definition counts, wherever it is written.
-    referenced = False
-    for match in re.finditer(r'!\[', text):
-        depth, at = 1, match.end()
-        while depth and at < len(text):
-            depth += (text[at] == '[') - (text[at] == ']')
-            at += 1
-        referenced = referenced or not depth and text[at:at + 1] != '('
-    if referenced:
-        found.update(re.findall(rf'\]:[ \t]*(?:\n(?:[ \t]*>)*)?[ \t]*<?({away}\S*)', text))
-    return found | Loads.found(text)
+    found = Loads.found(text)
+    # Without container markers an address split over lines reads the way a renderer joins it.
+    flat = re.sub(r'(?m)^[ \t]*(?:(?:>|[-*+]|\d+[.)])[ \t]*)+', '', text)
+    for body in (text, flat):
+        referenced = False
+        for match in re.finditer(r'!\[', body):
+            depth, at = 1, match.end()
+            while depth and at < len(body):
+                depth += (body[at] == '[') - (body[at] == ']')
+                at += 1
+            if depth:
+                continue
+            if body[at:at + 1] != '(':
+                referenced = True  # a full, collapsed or shortcut reference
+                continue
+            address = re.match(rf'\(\s*<?\s*({away}[^\s)>]*)', body[at:])
+            if address:
+                found.add(address[1])
+        found.update(re.findall(rf'(?m)^[ \t]*\[(?!\^)[^\]\n]+\]:\s*<?({away}\S*)', body))
+        if referenced:
+            found.update(re.findall(rf'\]:\s*<?({away}\S*)', body))
+    return found
 
 
 def link_targets(blocks):
@@ -421,6 +420,14 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         status = scenario['status']
         require(len(rows[key]) > 4 and re.match(rf'{re.escape(status)}(?![A-Za-z0-9/-])', rows[key][4]),
                 f'report.md row {key} must begin its fifth cell with the status {status}')
+        # The sixth cell names this scenario's issues, all of them and no others.
+        named = set(re.findall(r'[A-Za-z0-9][A-Za-z0-9_-]*', ''.join(rows[key][5:6])))
+        ghost = sorted(name for name in named - set(findings)
+                       if re.search('[A-Za-z]', name) and re.search(r'\d', name))
+        require(not ghost, f'report.md row {key} names the issue {ghost[0] if ghost else ""}, which issues.json lacks')
+        require(named & set(findings) == set(scenario['issue_ids']),
+                f'report.md row {key} must list its issue IDs in the sixth cell: '
+                f'{", ".join(scenario["issue_ids"]) or "none"}')
 
     # A line underlined with = or - is a heading too. Present it the way the # form reads.
     titles = []
