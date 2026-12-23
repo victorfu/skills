@@ -591,7 +591,8 @@ class CheckerTests(unittest.TestCase):
                        '![logo]\n\n1. [logo]:\n   //example.test/pixel', '![a [b]][]\n\n  - [a [b]]: https://example.test/p', '![x](%2F%2Fexample.test/a.png)'):
             with self.subTest(remote=remote):
                 self.reject(outside, add(remote))
-        for inert in ('Press `<button>`, then <br> and <https://example.test/>, with 3 < 5 and a<=b.',
+        for inert in ('![shot](coverage.json)\n\nObserved [shot]: unavailable.',
+                      'Press `<button>`, then <br> and <https://example.test/>, with 3 < 5 and a<=b.',
                       '- [d]: https://example.test/doc\n  See [docs][d].', '[r]: file:///etc/hosts',
                       '![a shot](coverage.json "title") and ![](<coverage.json>) and `![x](coverage.json)`',
                       'The page loads its logo from https://example.test/a.png in an `img` tag.',
@@ -761,7 +762,7 @@ class CheckerTests(unittest.TestCase):
             ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| |')),
             ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| none |')),
             *[('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', f'| {cell} |'))
-              for cell in ('`[I1](#BUG)`', '` [I1](#BUG) `', '[I1][BUG]', '[I1][404]', 'I1, none', 'I1 I1', '—')],
+              for cell in ('`I[1](#BUG)`', '[I1](#BUG\\)', 'I[1](#BUG)', '`[I1](#BUG)`', '` [I1](#BUG) `', '[I1][BUG]', '[I1][404]', 'I1, none', 'I1 I1', '—')],
             ('report.md row S1 must list exactly its issue IDs in the sixth cell: none',
              swap(s1, s1.replace('|  |', '| I1 |', 1))),
             ('report.md row S1 must list exactly its issue IDs in the sixth cell: I2',
