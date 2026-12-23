@@ -5,6 +5,7 @@ Exit 2 means the checker could not run. A traceback is a checker bug, never a da
 """
 from collections import Counter
 from datetime import datetime
+import errno
 import html
 import json
 import math
@@ -82,13 +83,25 @@ def moment(row, key):
     return parsed
 
 
-def regular(root, name):
-    """Refuse to read an artifact through a link or from a pipe, device or directory."""
+def read(root, name):
+    """The text of an artifact, opened once. A link is not followed, and a pipe, device or
+    directory is refused on the open descriptor, so nothing can be swapped in after the check."""
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_BINARY', 0)
+    special = f'{name} must be a regular file in the run directory, not a link or a special file'
     try:
-        mode = os.lstat(root / name).st_mode
-    except OSError:
-        return  # missing or unreadable: reading it reports that
-    require(stat.S_ISREG(mode), f'{name} must be a regular file in the run directory, not a link or a special file')
+        # Checked by name first where the platform cannot refuse a link or a directory at open.
+        if (root / name).is_symlink() or (root / name).is_dir():
+            raise Invalid(special)
+        handle = os.open(root / name, flags)
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.EMLINK, errno.ENXIO):
+            raise Invalid(special) from None
+        raise
+    if not stat.S_ISREG(os.fstat(handle).st_mode):
+        os.close(handle)
+        raise Invalid(special)
+    with os.fdopen(handle, 'rb') as file:
+        return file.read().decode('utf-8-sig')
 
 
 def load(root, name):
@@ -96,9 +109,8 @@ def load(root, name):
         repeated = [key for key, count in Counter(key for key, _ in items).items() if count > 1]
         require(not repeated, f'{name} repeats the key {repeated[0] if repeated else ""}')
         return dict(items)
-    regular(root, name)
     try:
-        data = json.loads((root / name).read_text(encoding='utf-8-sig'), object_pairs_hook=pairs)
+        data = json.loads(read(root, name), object_pairs_hook=pairs)
     except OSError as error:
         raise Invalid(f'{name} cannot be read: {error.strerror}') from None
     except UnicodeDecodeError:
@@ -252,6 +264,15 @@ def link_targets(blocks):
     def relative(items):
         return {plain(item).removeprefix('./') for item in items if plain(item) and not remote(plain(item))}
     external = {plain(item) for item in loaded if remote(plain(item))}
+    # The patterns above follow well-formed links. These looser ones catch what a renderer
+    # still loads: an image whose address starts remote however it continues, a definition
+    # inside a blockquote, and any address in an HTML tag other than an anchor.
+    away = r'(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[/\\]{2}|%2[fF]%2[fF])'
+    external.update(re.findall(rf'!\[(?:[^\[\]]|\[[^\[\]]*\])*\]\(\s*<?\s*({away}[^\s)>]*)', text))
+    external.update(re.findall(rf'(?m)^(?:[ \t]*>)*[ \t]*\[(?!\^)[^\]\n]+\]:\s*<?({away}\S*)', text))
+    for tag, rest in re.findall(r'(?is)<([a-z][a-z0-9]*)(\s[^<>]*)>', text):
+        if tag.lower() != 'a':
+            external.update(re.findall(r'(?i)(?:[a-z][a-z0-9+.-]*:)?//[^\s"\'<>]+', rest))
     return relative(shown), relative(defined), relative(shown + hidden + defined), external
 
 
@@ -264,9 +285,8 @@ def visible(line):
 
 
 def check_report(root, coverage, issues, scenarios, findings, counts, fraction, evidence, placeholders):
-    regular(root, 'report.md')
     try:
-        report = (root / 'report.md').read_text(encoding='utf-8-sig')
+        report = read(root, 'report.md')
     except FileNotFoundError:
         raise Invalid('report.md is missing') from None
     except OSError as error:
