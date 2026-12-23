@@ -41,6 +41,7 @@ class Run:
         self.report = None
         self.env = None
         self.argument = None
+        self.after = None  # runs once the three files are on disk
 
     @property
     def s1(self):
@@ -107,8 +108,11 @@ class Run:
             (self.root / 'report.md').write_bytes(self.report)
         elif self.report is not False:
             (self.root / 'report.md').write_text(self.report, encoding='utf-8')
+        if self.after:
+            self.after(self)
+        # The timeout turns a checker that waits on a pipe into a failure instead of a hang.
         return subprocess.run([sys.executable, CHECK, self.argument or self.root], cwd=self.root.parent,
-                              capture_output=True, text=True, env=self.env)
+                              capture_output=True, text=True, env=self.env, timeout=60)
 
 
 class CheckerTests(unittest.TestCase):
@@ -397,6 +401,20 @@ class CheckerTests(unittest.TestCase):
             run.issue['evidence'] = ['screenshots/link.png']
         self.reject('evidence screenshots/link.png is missing, empty or outside', change)
 
+        for name in ('coverage.json', 'issues.json', 'report.md'):
+            def moved(run, name=name):
+                # A valid file outside the run, reached through a link, must not be read.
+                (run.root / name).rename(run.root.parent / name)
+                (run.root / name).symlink_to(run.root.parent / name)
+
+            def pipe(run, name=name):
+                (run.root / name).unlink()
+                os.mkfifo(run.root / name)
+            for swap in (moved, pipe):
+                with self.subTest(name=name, swap=swap.__name__):
+                    self.reject(f'{name} must be a regular file in the run directory',
+                                lambda run, swap=swap: setattr(run, 'after', swap))
+
         def loop(run):
             run.confirm()
             (run.root / 'screenshots/loop.png').symlink_to('loop.png')
@@ -459,7 +477,8 @@ class CheckerTests(unittest.TestCase):
              report(lambda text: text + '\n## **I2** · `REJECTED`\n')),
             ('report.md does not mention the run ID run-7f3a', swap('run-7f3a', 'xrun-7f3a')),
             ('report.md is not UTF-8', lambda run: setattr(run, 'report', b'\xff\xfe broken')),
-            ('report.md cannot be read: ', lambda run: (setattr(run, 'report', False), (run.root / 'report.md').mkdir())),
+            ('report.md must be a regular file in the run directory',
+             lambda run: (setattr(run, 'report', False), (run.root / 'report.md').mkdir())),
             ('report.md row S2 must begin its fifth cell with the status BLOCKED',
              swap('| BLOCKED — ', '| PASS — ')),
             ('report.md row S2 must begin its fifth cell with the status BLOCKED',
@@ -528,6 +547,21 @@ class CheckerTests(unittest.TestCase):
 
         def linked(style):
             return lambda run: (run.confirm(), setattr(run, 'report', run.markdown(style)))
+        outside = 'image or link definition target(s) outside the run directory'
+        for remote in ('![shot](https://example.test/a.png)', '<img src="https://example.test/a.png">',
+                       '<img src=//example.test/a.png>', '![shot](//example.test/a.png)',
+                       '![shot][r]\n\n[r]: https://example.test/a.png', '[r]: file:///etc/hosts',
+                       '![shot](<HTTPS://example.test/a b.png> "t")', '[![s](https://example.test/a.png)](coverage.json)',
+                       '<video poster=https://example.test/p.png></video>',
+                       '<link rel="stylesheet" href="https://example.test/s.css">', '![x](%2F%2Fexample.test/a.png)'):
+            with self.subTest(remote=remote):
+                self.reject(outside, add(remote))
+        for inert in ('[site](https://example.test/) and <a href="https://example.test/">site</a>',
+                      'The target was https://example.test/elvis and <https://example.test/>.',
+                      '`![shot](https://example.test/a.png)`', '```\n<img src="https://example.test/a.png">\n```',
+                      'Ratio 3:2, time 10:30, see [Ledger](coverage.json#top).'):
+            with self.subTest(inert=inert):
+                self.accept(add(inert))
         broken = 'report.md link screenshots/none.png is missing, empty or outside'
         defined = 'reads as a link definition (quote such text in a code span), and its target screenshots/none.png'
         self.cases([

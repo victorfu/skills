@@ -33,7 +33,7 @@ Keep the template's shape where the checker reads it.
 - The coverage line states `PASS n`, `FAIL n`, `BLOCKED n`, `UNTESTED n` and `N/A n` in that spelling, then the conclusive fraction. Any other line that repeats all five counts agrees, and so does a fraction after them.
 - Each scenario has exactly one table row. It starts with the ID and its fifth cell begins with the status. No other table row starts with a scenario ID or begins its fifth cell with PASS, FAIL, BLOCKED or UNTESTED.
 - Each issue has exactly one heading, starting with the ID and then the verification, as in `### I1 · UNVERIFIED · Title`. No other heading starts with an ID-like word and then a verification.
-- Every attachment is an inline Markdown image or an inline link with text, not a path in prose or code, a reference definition or an HTML tag. Percent-encode a target that has spaces or non-ASCII characters, or wrap it in angle brackets.
+- Every attachment is an inline Markdown image or an inline link with text, not a path in prose or code, a reference definition or an HTML tag. No image, HTML `src` or link definition points outside the run directory, since a viewer would fetch it. Write a web address as plain text, a code span or an ordinary link. Percent-encode a target that has spaces or non-ASCII characters, or wrap it in angle brackets.
 - Quote page text in a one-line code span, a fenced or indented code block, or backslash-escape its brackets. The checker reads none of these as links or placeholders, and no code block or HTML comment as structure. Under a list item use a fenced block. Inside a table cell write a pipe as `\|`, also in a code span, and give no row more cells than the header.
 
 ## Reconcile before delivery
@@ -44,7 +44,7 @@ Report counts by status and the conclusive fraction among identified scenarios o
 
 Parse both files, check unique IDs and reciprocal links, count attempts, recompute totals and check each file on disk. Compare every ID, status, count and attachment against Markdown. Correct inconsistencies before delivery.
 
-After writing all three files run the [local checker](../scripts/check.py) with `python3 <skill-directory>/scripts/check.py <run-directory>` whenever Python 3.10+ is available. It reads only the run directory and the skill's templates. Exit 0 prints a summary. Exit 1 names the first inconsistency. Exit 2 or a traceback means the checker itself could not run.
+After writing all three files run the [local checker](../scripts/check.py) with `python3 <skill-directory>/scripts/check.py <run-directory>` whenever Python 3.10+ is available. It reads only the run directory and the skill's templates, and refuses a report file that is a link or not a regular file. Exit 0 prints a summary. Exit 1 names the first inconsistency. Exit 2 or a traceback means the checker itself could not run.
 
 - On exit 1 correct the file that is wrong so that it states what was observed, then rerun. Never change a status, verification, attempt or count only to pass.
 - On exit 2 (wrong arguments, a path that is not a directory, an old Python, missing templates), a traceback or missing Python leave the data alone.
