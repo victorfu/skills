@@ -560,10 +560,15 @@ class CheckerTests(unittest.TestCase):
                        '<img srcset="coverage.json 1x, //example.test/a.png 2x" src="coverage.json">',
                        '<img src="coverage.json" alt="A > B" srcset="https://example.test/a.png 1x">',
                        '> ![shot][r]\n>\n> [r]:\n> https://example.test/a.png',
-                       '![a [b [c]]](https://example.test/a.png)', '![x](%2F%2Fexample.test/a.png)'):
+                       '![a [b [c]]](https://example.test/a.png)',
+                       '| a | b | c |\n| --- | --- | --- |\n| ` | ![s](https://example.test/a.png) | ` |',
+                       '> ```\n\n![s](https://example.test/a.png)',
+                       '> ```\n> quoted\n\n![s](https://example.test/a.png)\n\n> ```',
+                       '<!-- note\n\n-->![s](https://example.test/a.png)<!-- -->', '![x](%2F%2Fexample.test/a.png)'):
             with self.subTest(remote=remote):
                 self.reject(outside, add(remote))
-        for inert in ('<span title="https://example.test/">Staging</span>',
+        for inert in ('~~~text\n![s](https://example.test/a.png)\n~~~', '\\![s](https://example.test/a.png)',
+                      '<span title="https://example.test/">Staging</span>',
                       '[a [b [c]]](https://example.test/) and [![s](coverage.json)](https://example.test/)',
                       '[site](https://example.test/) and <a href="https://example.test/">site</a>',
                       'The target was https://example.test/elvis and <https://example.test/>.',

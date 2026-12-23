@@ -255,6 +255,47 @@ class Loads(HTMLParser):
                         self.remote.add(part.strip())
 
 
+def loads(text):
+    """Remote addresses a viewer would fetch when it opens the text, by loose patterns: an image
+    whose address starts remote, whatever its label or the rest of the address looks like, a
+    definition, also inside a blockquote or split over two lines, and loading HTML attributes."""
+    away = r'(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[/\\]{2}|%2[fF]%2[fF])'
+    found = set()
+    for match in re.finditer(rf'\]\(\s*<?\s*({away}[^\s)>]*)', text):
+        depth, at = 1, match.start()
+        while depth and at:  # walk back to the bracket that opens this label
+            at -= 1
+            depth += (text[at] == ']') - (text[at] == '[')
+        if not depth and text[at - 1:at] == '!':
+            found.add(match[1])
+    found.update(re.findall(
+        rf'(?m)^(?:[ \t]*>)*[ \t]*\[(?!\^)[^\]\n]+\]:[ \t]*(?:\n(?:[ \t]*>)*)?[ \t]*<?({away}\S*)', text))
+    return found | Loads.found(text)
+
+
+def surely_quoted_removed(report):
+    """The report without the quotations no renderer could read otherwise: a fence that opens
+    and closes at the left margin, and a one-line code span that holds no pipe. Anything less
+    certain stays, so a remote image cannot hide behind markup the checker and a renderer
+    read differently."""
+    lines, fence = report.replace('\r', '').split('\n'), None
+    for number, line in enumerate(lines):
+        marker = re.match(r' {0,3}(`{3,}|~{3,})(.*)', line)
+        if fence is None:
+            if marker and not (marker[1][0] == '`' and '`' in marker[2]):
+                closes = any(re.fullmatch(rf' {{0,3}}{re.escape(marker[1][0])}{{{len(marker[1])},}}[ \t]*', later)
+                             for later in lines[number + 1:])
+                if closes:
+                    fence = marker[1]
+                    lines[number] = ''
+        else:
+            closing = marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip()
+            lines[number] = ''
+            if closing:
+                fence = None
+    return re.sub(SPAN, lambda match: match[0] if '|' in match[0] else 'x', '\n'.join(lines))
+
+
 def link_targets(blocks):
     """Relative link targets as (shown, defined, every), then the remote targets a viewer would load.
     Shown ones are inline links a reader can see and follow: an image, or a link with text.
@@ -263,7 +304,7 @@ def link_targets(blocks):
     # run over lines inside a paragraph. Escaped brackets cannot open or close a link.
     text = re.sub(r'(?s)(?<!\\)(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)', 'x', blocks)
     text = text.replace('\\(', '%28').replace('\\)', '%29')
-    text = re.sub(r'\\[\\\[\]<>]', 'x', text)
+    text = re.sub(r'\\[\\\[\]<>!]', 'x', text)
     defined = re.findall(DEFINITION, text)
     # A viewer loads an image when the report opens. A definition can stand behind one.
     shown, hidden, loaded, pending = [], [], list(defined), [re.sub(DEFINITION, '', text)]
@@ -289,20 +330,7 @@ def link_targets(blocks):
     def relative(items):
         return {plain(item).removeprefix('./') for item in items if plain(item) and not remote(plain(item))}
     external = {plain(item) for item in loaded if remote(plain(item))}
-    # The patterns above follow well-formed links. These looser ones catch what a renderer
-    # still loads: an image whose address starts remote, whatever its label or the rest of the
-    # address looks like, and a definition inside a blockquote or split over two lines.
-    away = r'(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[/\\]{2}|%2[fF]%2[fF])'
-    for match in re.finditer(rf'\]\(\s*<?\s*({away}[^\s)>]*)', text):
-        depth, at = 1, match.start()
-        while depth and at:  # walk back to the bracket that opens this label
-            at -= 1
-            depth += (text[at] == ']') - (text[at] == '[')
-        if not depth and text[at - 1:at] == '!':
-            external.add(match[1])
-    external.update(re.findall(
-        rf'(?m)^(?:[ \t]*>)*[ \t]*\[(?!\^)[^\]\n]+\]:[ \t]*(?:\n(?:[ \t]*>)*)?[ \t]*<?({away}\S*)', text))
-    external.update(Loads.found(text))
+    external.update(loads(text))
     return relative(shown), relative(defined), relative(shown + hidden + defined), external
 
 
@@ -437,6 +465,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
                 f'report.md heading for {key} must read "{key} · {verdict}" before the title')
 
     shown, defined, targets, external = link_targets(blocks)
+    external |= loads(re.sub(r'\\[\\\[\]<>!]', 'x', surely_quoted_removed(report)))
     # A viewer may fetch a remote image as soon as the report opens. The address itself can be
     # sensitive, so it is not echoed.
     require(not external, f'report.md has {len(external)} image or link definition target(s) outside the run '
