@@ -431,6 +431,14 @@ class CheckerTests(unittest.TestCase):
              lambda run: (run.empty('BLOCKED'), setattr(run, 'report', run.markdown()
                           + '\n| ID | F | E | O | S |\n| - | - | - | - | - |\n| S1 | a | b | c | PASS — works |\n'))),
             ('report.md has no coverage table row for S2', swap(row, '<!--\n' + row + '\n-->')),
+            ('report.md has no coverage table row for S2', swap(row, '\n    ' + row + '\n')),
+            ('report.md table row S9 shows a scenario status but is not in coverage.json',
+             report(lambda text: text + '\nID | F | E | O | S\n--- | --- | --- | --- | ---\nS9 | a | b | c | FAIL\n')),
+            (after, swap('conclusive 1/2 · ', '')),
+            ('report.md heading presents I2 as an issue that issues.json lacks',
+             report(lambda text: text + '\n### I2: CONFIRMED\n')),
+            ('report.md heading presents BUG-3 as an issue that issues.json lacks',
+             report(lambda text: text + '\n### **BUG-3** — REJECTED — gone\n')),
             ('report.md has no coverage table row for S2', swap(row, '```\n' + row + '\n```')),
             ('report.md heading presents I2 as an issue that issues.json lacks',
              report(lambda text: text + '\n### I2 · CONFIRMED · Payment lost\n')),
@@ -492,6 +500,12 @@ class CheckerTests(unittest.TestCase):
                                                '| 1 | 0 | 1 | 0 | 0 |\n\n| Issue | Severity | Category | Seen | Workaround |\n'
                                                '| --- | --- | --- | --- | --- |\n| I1 | low | content | 2 | N/A |\n'))
         self.accept(lambda run: run.s1.update(id='_S1_'))
+        # Rows without a leading pipe, a restated tally without the fraction, and quotations that
+        # look like fences or comments but are code spans.
+        self.accept(report(lambda text: text.replace('\n| S', '\nS') + '\nAgain: PASS 1, FAIL 0, BLOCKED 1, UNTESTED 0, N/A 0.\n'))
+        self.accept(report(lambda text: text.replace(
+            'PARTIAL — summary', 'PARTIAL — summary\n\n```x``` is how the page wrote it.') + '\n```\nlog\n```\n'))
+        self.accept(lambda run: (run.s1.update(reason='Page shows `<!--`'), run.s2.update(reason='and `-->` later')))
         self.accept(report(lambda text: text + '\nSee `x`. Checker exit 0: PASS 1, FAIL 0, BLOCKED 1, UNTESTED 0, '
                                                'N/A 0, conclusive 1/2. The page showed `{n} results`.\n'))
 
@@ -517,11 +531,13 @@ class CheckerTests(unittest.TestCase):
             (broken, add('<a href="screenshots/none.png">shot</a>')),
             (broken, add('[![s](coverage.json)](screenshots/none.png)')),
             (broken, add('[proof [1]](screenshots/none.png)')),
+            (broken, add('- step\n\n    [shot](screenshots/none.png)')),
             (broken, add('[shot](screenshots/none.png)\n\n[^1]: note')),
         ])
         for extra in ('[target](http://127.0.0.1:3000/) [mail](mailto:qa@example.invalid) [top](#coverage)',
                       'Page text `[x](foo)` stays inert.', '```\n[x](foo)\n```', '~~~\n[x](foo)\n~~~',
                       '- step\n\n  ```\n  [x](foo)\n  ```', '<!-- [x](foo) -->',
+                      'Quoted markup:\n\n    [x](foo)\n\n\t[y](bar)',
                       'Popup said \\[click here\\](foo)', 'Popup said \\[click here](foo)', 'Typed &lt;img src="x" onerror=alert(1)&gt; in Alias',
                       'Seen once.[^1]\n\n[^1]: Observed during replay'):
             with self.subTest(extra=extra):
