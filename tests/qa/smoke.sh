@@ -7,20 +7,24 @@ fail() {
 }
 trap 'echo "smoke.sh: line $LINENO failed: $BASH_COMMAND" >&2' ERR
 # Settings from outside this run can attach an existing browser or a persistent profile.
-# Fail closed before anything launches, and never print a value.
-inherited=$(env | { grep -oE '^(PLAYWRIGHT_MCP|PWTEST)_[A-Za-z0-9_]*' || :; } | tr '\n' ' ')
-if [ -n "$inherited" ]; then
-  echo "BLOCKED: unset ${inherited}for this shell. Sessions would not be isolated." >&2
-  exit 126
-fi
-if [ -z "${HOME:-}" ]; then
-  echo 'BLOCKED: HOME is not set, so the global CLI configuration cannot be ruled out.' >&2
-  exit 126
-fi
-if [ -e "$HOME/.playwright/cli.config.json" ]; then
-  echo 'BLOCKED: ~/.playwright/cli.config.json applies to every session. Move it aside for this run.' >&2
-  exit 126
-fi
+# Every new session reads them again, so fail closed before each launch. Never print a value.
+isolated() {
+  local inherited
+  inherited=$(env | { grep -oE '^(PLAYWRIGHT_MCP|PWTEST)_[A-Za-z0-9_]*' || :; } | tr '\n' ' ')
+  if [ -n "$inherited" ]; then
+    echo "BLOCKED: unset ${inherited}for this shell. Sessions would not be isolated." >&2
+    exit 126
+  fi
+  if [ -z "${HOME:-}" ]; then
+    echo 'BLOCKED: HOME is not set, so the global CLI configuration cannot be ruled out.' >&2
+    exit 126
+  fi
+  if [ -e "$HOME/.playwright/cli.config.json" ] || [ -e .playwright/cli.config.json ]; then
+    echo 'BLOCKED: a cli.config.json under ~/.playwright or ./.playwright applies to new sessions. Move it aside.' >&2
+    exit 126
+  fi
+}
+isolated
 if ! command -v playwright-cli >/dev/null; then
   echo 'BLOCKED: missing playwright-cli. Check PATH or install @playwright/cli.' >&2
   exit 127
@@ -64,11 +68,18 @@ mkdir screenshots videos
 ref() {
   sed -n "s/.*$1.*\[ref=\([a-z0-9]*\)\].*/\1/p" "$2" | head -n 1
 }
-playwright-cli list --all
+# An empty .playwright makes this directory its own workspace, so list sees only this run.
+# list --all would probe every session on the machine and drop any it cannot reach.
+mkdir .playwright
+playwright-cli list >sessions
+cat sessions
+if grep -q 'status:' sessions; then fail 'the private workspace already lists a session'; fi
 for round in first fresh; do
   session="qa-$$-$RANDOM-$round"
   cli=(playwright-cli -s="$session")
+  isolated
   "${cli[@]}" open "$url"
+  playwright-cli list | grep -q "$session" || fail 'the session is not in the private workspace'
   "${cli[@]}" snapshot main --raw >base
   cat base
   grep -q 'New visitor' base || fail "$round session did not start with fresh storage"
@@ -96,8 +107,9 @@ for round in first fresh; do
   "${cli[@]}" screenshot main --filename="screenshots/$round-before.png"
   if [ "$round" = first ]; then
     "${cli[@]}" console error
-    "${cli[@]}" requests >requests
+    "${cli[@]}" requests --static >requests
     cat requests
+    grep -q "$url" requests || fail 'the request list does not show the page itself'
     if grep -qi '/delete' requests; then fail 'the browser requested /delete'; fi
     if [ "${NO_VIDEO:-0}" = 0 ]; then "${cli[@]}" video-stop; fi
     "${cli[@]}" tracing-stop
@@ -121,6 +133,7 @@ for round in first fresh; do
     echo "Unknown ref exit $rc"
     head -5 error
     [ "$rc" != 0 ] || fail 'an unknown ref exited 0'
+    grep -q e99999 error || fail 'the error does not name the unknown ref'
     "${cli[@]}" snapshot main --raw >alive
     grep -q 'Returning visitor' alive || fail 'the session did not survive the unknown ref'
   fi

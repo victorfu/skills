@@ -22,19 +22,19 @@ These fixed values stay in English, spelled exactly, whatever the report languag
 
 IDs use only letters, digits, hyphen and underscore. No scenario shares an ID with an issue.
 
-- [coverage.json](../templates/coverage.json) records target, mode, scope (includes, exclusions, origins, role), environment including CLI version, start and end as ISO 8601 with timezone, budget limits and usage as numbers, the true or false estimation flag, stop reason, run_status and scenarios. Each scenario has a unique id, feature, case, expected outcome, expectation_source, actual observation, status, reason, issue_ids and evidence. The reason says how the status was decided and is never blank, also for PASS.
-- [issues.json](../templates/issues.json) contains issues with unique id, title, category, severity, impact including workaround, scenario_ids, preconditions, ordered steps, expected, expectation_source, actual, verification, attempts, counterevidence, evidence and limitations. Text fields are never blank and steps is never empty. Record one attempt per trial with session, result and a note. Explain omitted retries and summarize occurrences over completed trials in actual. Keep rejected candidates and write what disproves each in counterevidence.
-- Evidence arrays hold only run-relative file paths with forward slashes under screenshots/, videos/ or traces/. Prefer ASCII names without spaces. Use de-identified excerpts in actual or attempt notes. Never link a missing, empty or escaping file. Review media for sensitive data before retaining it.
+- [coverage.json](../templates/coverage.json) records target, mode, scope (includes, exclusions, origins, role), environment including CLI version, start and end as ISO 8601 with timezone, budget limits and usage as numbers, the true or false estimation flag, stop reason, run_status and scenarios. Times look like `2026-01-01T10:00:00+08:00` or end in `Z`. Each scenario has a unique id, feature, case, expected outcome, expectation_source, actual observation, status, reason, issue_ids and evidence. Feature, case, expected and expectation_source are never blank. The reason says how the status was decided and is never blank, also for PASS.
+- [issues.json](../templates/issues.json) contains issues with unique id, title, category, severity, impact including workaround, scenario_ids, preconditions, ordered steps, expected, expectation_source, actual, verification, attempts, counterevidence, evidence and limitations. Text fields are never blank, steps is never empty and every issue links at least one scenario. Record one attempt per trial with session, result and a note. Explain omitted retries and summarize occurrences over completed trials in actual. Keep rejected candidates and write what disproves each in counterevidence. A deviation observed in the initial and a fresh session is never REJECTED. When only the expectation is in doubt it stays UNVERIFIED.
+- Evidence arrays hold only run-relative file paths with forward slashes under screenshots/, videos/ or traces/. Prefer ASCII names without spaces or colons, and list each path once. Use de-identified excerpts in actual or attempt notes. Never link a missing, empty or escaping file. Review media for sensitive data before retaining it.
 - [report.md](../templates/report.md) is the human view. Translate headings and prose, escape untrusted text as inert content, use relative offline links and replace every placeholder. Include each issue's steps, impact, expectations, source, observations, attempts, limitations and supporting links. Count unique issues once.
 
 Keep the template's shape where the checker reads it.
 
-- The first line under the title starts with the run status.
+- The first line under the title starts with the run status, plain, bold or in code.
 - The coverage line states `PASS n`, `FAIL n`, `BLOCKED n`, `UNTESTED n` and `N/A n` in that spelling, then the conclusive fraction. Any other line that repeats all five counts agrees, and so does a fraction after them.
 - Each scenario has exactly one table row. It starts with the ID and its fifth cell begins with the status. No other table row starts with a scenario ID or begins its fifth cell with PASS, FAIL, BLOCKED or UNTESTED.
 - Each issue has exactly one heading, starting with the ID and then the verification, as in `### I1 · UNVERIFIED · Title`. No other heading starts with an ID-like word and then a verification.
-- Every attachment is a Markdown link, not a path in prose or code. Percent-encode a target that has spaces or non-ASCII characters, or wrap it in angle brackets.
-- Quote page text in a one-line code span, a fenced or indented code block, or backslash-escape its brackets. The checker reads none of these as links or placeholders, and no code block or HTML comment as structure.
+- Every attachment is an inline Markdown image or an inline link with text, not a path in prose or code, a reference definition or an HTML tag. Percent-encode a target that has spaces or non-ASCII characters, or wrap it in angle brackets.
+- Quote page text in a one-line code span, a fenced or indented code block, or backslash-escape its brackets. The checker reads none of these as links or placeholders, and no code block or HTML comment as structure. Under a list item use a fenced block. Inside a table cell write a pipe as `\|`, also in a code span.
 
 ## Reconcile before delivery
 
@@ -47,8 +47,8 @@ Parse both files, check unique IDs and reciprocal links, count attempts, recompu
 After writing all three files run the [local checker](../scripts/check.py) with `python3 <skill-directory>/scripts/check.py <run-directory>` whenever Python 3.10+ is available. It reads only the run directory and the skill's templates. Exit 0 prints a summary. Exit 1 names the first inconsistency. Exit 2 or a traceback means the checker itself could not run.
 
 - On exit 1 correct the file that is wrong so that it states what was observed, then rerun. Never change a status, verification, attempt or count only to pass.
-- On exit 2, a traceback or missing Python leave the data alone.
+- On exit 2 (wrong arguments, a path that is not a directory, an old Python, missing templates), a traceback or missing Python leave the data alone.
 - State under limitations whether the checker ran and its summary, or why it did not.
-- `unreferenced_files` in the summary counts files in the run directory that no artifact names. A linked trace keeps its whole tree. Remove private leftovers, or list what remains under limitations.
+- `unreferenced_files` in the summary counts what the run directory holds beyond the three files and the evidence the JSON lists. A linked trace keeps its whole tree. An unreadable or linked directory counts as one entry. Remove private leftovers, or list what remains under limitations.
 
 The checker verifies required fields, fixed values, reciprocal links, attempt rules, run status, attachments on disk and the report shape above, and that no template placeholder or broken relative link remains. It cannot judge prose, privacy, whether evidence shows what is claimed or whether other text in the report contradicts the table. Review those manually.
