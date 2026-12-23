@@ -239,9 +239,9 @@ class CheckerTests(unittest.TestCase):
             ('scenario S1 is PASS without an observed result', s1(actual=None)),
             ('scenario S1 actual must be a string or null', s1(actual=1)),
             ('scenario S1 lacks feature', lambda run: run.s1.pop('feature')),
-            ('scenario ID must use only', s1(id='S 1')),
-            ('scenario ID must use only', s1(id='')),
-            ('scenario ID must use only', lambda run: run.s1.pop('id')),
+            ('scenario ID must start with a letter or digit', s1(id='S 1')),
+            ('scenario ID must start with a letter or digit', s1(id='')),
+            ('scenario ID must start with a letter or digit', lambda run: run.s1.pop('id')),
             ('scenario entries must be objects', lambda run: run.coverage['scenarios'].append('S9')),
             ('duplicate scenario ID S1', lambda run: run.coverage['scenarios'].append(dict(run.s1))),
             ('I1 is both a scenario ID and an issue ID', s1(id='I1')),
@@ -511,7 +511,8 @@ class CheckerTests(unittest.TestCase):
         self.accept(report(lambda text: text + '\n| PASS | FAIL | BLOCKED | UNTESTED | N/A |\n| --- | --- | --- | --- | --- |\n'
                                                '| 1 | 0 | 1 | 0 | 0 |\n\n| Issue | Severity | Category | Seen | Workaround |\n'
                                                '| --- | --- | --- | --- | --- |\n| I1 | low | content | 2 | N/A |\n'))
-        self.accept(lambda run: run.s1.update(id='_S1_'))
+        self.accept(lambda run: run.s1.update(id='S1_'))
+        self.reject('scenario ID must start with a letter or digit', lambda run: run.s1.update(id='_S1'))
         # Rows without a leading pipe, a restated tally without the fraction, and quotations that
         # look like fences or comments but are code spans.
         self.accept(report(lambda text: text.replace('\n| S', '\nS') + '\nAgain: PASS 1, FAIL 0, BLOCKED 1, UNTESTED 0, N/A 0.\n'))
@@ -668,6 +669,15 @@ class CheckerTests(unittest.TestCase):
             ('report.md has more than one table row for S1',
              report(lambda text: text + '\n| [S1](coverage.json) | a | b | c | [FAIL](issues.json) |\n')),
             (unknown, report(lambda text: text + '\n| [S9][x] | a | b | c | [FAIL](issues.json) |\n\n[x]: issues.json\n')),
+            ('report.md needs exactly one heading that starts with the issue ID I1 and its verification',
+             report(lambda text: text + '\n### [I1](issues.json#foo((a)) "details") · CONFIRMED · Banner\n')),
+            ('report.md needs exactly one heading that starts with the issue ID I1 and its verification',
+             report(lambda text: text + '\n### [I&#49;](issues.json) · CONFIRMED · Banner\n')),
+            ('report.md has more than one table row for S1',
+             report(lambda text: text + '\n| [S&#49;](coverage.json) | a | b | c | [FA&#73;L](issues.json) |\n')),
+            ('report.md row S1 must begin its fifth cell with the status PASS',
+             swap(s1, '| S1 | a | b | [result](coverage.json "note| FAIL |") | PASS |')),
+            (unknown, report(lambda text: text + '\n- item\n\n  ~~~\n  quoted\n      ~~~\n  ~~~\n\n' + rogue + '\n')),
             ('report.md table row x has more cells than its header',
              report(lambda text: text + '\nA | B\n--- | ---\nnote\nx | y | more\n')),
             ('report.md table row Fresh has more cells than its header',
@@ -688,7 +698,9 @@ class CheckerTests(unittest.TestCase):
         self.accept(swap('PARTIAL — summary', 'PARTIAL — summary\n\n```\nlog\n```\n\n<!-- a -->'))
         self.accept(report(lambda text: text.replace('\n| ID |', '\n<!-- a -->\n\n| ID |') + '\n<!-- b -->\n'))
         self.accept(report(lambda text: text.replace('PASS 1', '**PASS**: 1').replace('N/A 0', 'N/A：`0`')))
-        for quoted in ('1. Read the message\n\n   After reload:\n    ~~~text\n    [Retry](missing)\n    ~~~',
+        for quoted in ('The page displayed `Name | Type | Date | Owner | PASS`.',
+                       '1. Open search\n   - Select all\n\n   After reload:\n    ~~~text\n    [Retry](missing)\n    ~~~',
+                       '1. Read the message\n\n   After reload:\n    ~~~text\n    [Retry](missing)\n    ~~~',
                        '1. Read the message\n   after reload.\n    ~~~text\n    - ~~~\n    [Retry](missing)\n    ~~~',
                        '- step\n\n  - nested\n\n    ```\n    [Retry](missing)\n    ```\n\nAfter the list.',
                        '1. Read the message\n   after reload.\n    ~~~text\n    [Retry](missing)\n    ~~~',
