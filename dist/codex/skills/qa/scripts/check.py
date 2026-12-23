@@ -257,7 +257,7 @@ def loads(report):
         # Whatever stops an image from being read as one, it then borrows a definition of its label.
         if image and image[1].strip():
             label = r'\s+'.join(map(re.escape, image[1].split()))
-            odd += bool(re.search(rf'(?i)\[\s*{label}\s*\]:', report))
+            odd += bool(re.search(rf'(?im)^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[\s*{label}\s*\]:', report))
     for start in re.finditer(r'<[a-zA-Z]', report):
         # A link address in angle brackets is no tag as long as it holds no "=".
         address = re.search(r'\](?:\(|:[ \t]*)$', report[max(0, start.start() - 40):start.start()]) \
@@ -399,9 +399,12 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         require(len(rows[key]) > 4 and re.match(rf'{re.escape(status)}(?![A-Za-z0-9/-])', rows[key][4]),
                 f'report.md row {key} must begin its fifth cell with the status {status}')
         # The sixth cell names this scenario's issues, all of them and no others.
-        # Read from the source, where only an inline link hides nothing a reader would see.
-        cell = re.sub('(?<!`)' + INLINE.pattern, lambda match: match[2], ''.join(listed[key][5:6])).strip()
-        named = [re.sub(r'^(\*\*|\*|`)(.*)\1$', r'\2', name) for name in re.split(r'[\s,;，、]+', cell) if name]
+        # Read as written. Each entry is an ID, plain, emphasised or in code, or a link around that.
+        cell = ''.join(listed[key][5:6])
+        named = []
+        for entry in filter(None, re.split(r'[\s,;，、]+', cell)):
+            entry = re.sub(r'^\[([^\[\]]+)\]\([\w./#-]+\)$', r'\1', entry)
+            named.append(re.sub(r'^(\*\*|\*|`)([\w-]+)\1$', r'\2', entry))
         if not scenario['issue_ids'] and cell in ('-', '–', '—', 'none', 'None', '無', '无'):
             named = []
         require(sorted(named) == sorted(scenario['issue_ids']),
