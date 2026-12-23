@@ -148,7 +148,7 @@ def quotations_removed(report):
         line = line.rstrip('\r')
         indented = re.match(r' {0,3}\t| {4}', line)
         # A fence may sit inside a blockquote, and only a list item lets it sit deeper than three spaces.
-        marker = re.match(r'((?:[ \t]*>)*)[ \t]*(`{3,}|~{3,})(.*)', line)
+        marker = re.match(r'((?:[ \t]*>)*)[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})(.*)', line)
         if fence:
             if (marker and bool(marker[1]) == fence[1] and marker[2][0] == fence[0][0]
                     and len(marker[2]) >= len(fence[0]) and not marker[3].strip()):
@@ -171,7 +171,8 @@ def quotations_removed(report):
             if not indented:
                 listed = bool(re.match(r' {0,3}(?:[-*+]|\d+[.)])\s', line))
             kept.append(line)
-        blank = False
+        # Indented code cannot interrupt a paragraph, but it can follow a heading directly.
+        blank = bool(re.match(r' {0,3}#', line))
     text = '\n'.join(kept)
     # A comment marker quoted in a code span does not open or close a comment. An unclosed
     # comment at the start of a line hides the rest of the page. Elsewhere it is plain text.
@@ -187,7 +188,8 @@ def quotations_removed(report):
 
 
 LABEL = r'((?:[^\[\]\n]|\n(?![ \t]*\n)|\[[^\[\]\n]*\])*)'
-TITLE = r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?"""
+INNER = r'(?:[^{}\n]|\n(?![ \t]*\n))*'  # a title may wrap, but not across a blank line
+TITLE = rf"""(?:\s+(?:"{INNER.format('"')}"|'{INNER.format("'")}'|\({INNER.format('()')}\)))?"""
 INLINE = re.compile(rf'(!?)\[{LABEL}\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){TITLE}\s*\)')
 DEFINITION = rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+){TITLE}[ \t]*$'
 
@@ -271,18 +273,22 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         inner = re.sub(r'(?<!\\)\|$', '', line.strip().removeprefix('|'))
         return [cell.strip() for cell in re.split(r'(?<!\\)\|', inner)]
 
-    rows, width = {}, None
+    rows, width, tabled = {}, None, set()
     for number, line in enumerate(lines):
-        if not line.lstrip().startswith('|') and len(re.findall(r'(?<!\\)\|', line)) < 4:
-            width = None
-            continue  # neither a row with a leading pipe nor one wide enough to hold a status
+        pipes = len(re.findall(r'(?<!\\)\|', line))
+        below = ''.join(lines[number + 1:number + 2])
+        heading = pipes and '|' in below and re.fullmatch(r'[ \t|:-]*-[ \t|:-]*', below)
+        if not line.strip() or not pipes and width is not None:
+            width = None  # a blank line or a line without a pipe ends a table
+        if not (line.lstrip().startswith('|') or pipes >= 4 or pipes and (width or heading)):
+            continue  # not in a table, no leading pipe and too narrow to hold a status
+        tabled.add(number)
         # Drop one outer pipe on each side. A second one is an empty cell and shifts the columns.
         plain = split(line)
         cells = [cell.strip('*_`') for cell in plain]
         key = plain[0] if plain[0] in scenarios else cells[0]
-        below = ''.join(lines[number + 1:number + 2])
         # A header opens a table and sits on a delimiter row with pipes. A bare --- is a rule.
-        if width is None and '|' in below and re.fullmatch(r'[ \t|:-]*-[ \t|:-]*', below):
+        if width is None and heading:
             width = len(split(below))
             continue
         if width is None:
@@ -306,7 +312,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
     titles = []
     for number, line in enumerate(lines):
         under = re.fullmatch(r' {0,3}(?:=+|-+)[ \t]*', ''.join(lines[number + 1:number + 2]))
-        if under and line.strip() and '|' not in line and not re.match(r' {0,3}#', line):
+        if under and line.strip() and number not in tabled and not re.match(r' {0,3}#', line):
             first = number
             while first and lines[first - 1].strip() and not re.match(r' {0,3}(?:#|[-=]+[ \t]*$)', lines[first - 1]):
                 first -= 1
