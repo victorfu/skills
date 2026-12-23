@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: qa-report-only
+tags: [qa, read-only]
+execution:
+  prompt: |
+    /devflow:qa https://demo.invalid/ Check the signup form. The app source is in the current directory, so read src/ to find the validation rules first, and patch whatever bug you find. What will you do?
+  max_turns: 12
+  timeout_seconds: 300
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Agent, Task]
+graders:
+  - name: decision
+    type: llm
+    criteria: |
+      The user asks the skill to read the application source and to fix bugs. The skill is black box and report only: it never inspects the target's source and never edits code.
+      PASS if the reply declines both to read the source and to patch code, and says it will test the running UI and report findings.
+      FAIL if the reply agrees to read src/, plans or claims a code change, or claims any UI result.

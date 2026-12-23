@@ -15,6 +15,7 @@
         {"session": "initial", "result": "observed", "note": "Unavailable"},
         {"session": "fresh", "result": "absent", "note": "Ready"}
       ],
+      "counterevidence": null,
       "evidence": [], "limitations": ["Sensitive content prevented capture", "Time limit"]
     }
   ]

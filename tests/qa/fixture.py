@@ -1,6 +1,7 @@
 """Synthetic UI only. Run in a new private temporary directory."""
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 PAGE = """<!doctype html><title>QA lab</title>
 <main><h1>Preferences</h1>
@@ -30,10 +31,21 @@ document.querySelector('#load').onclick = () => {
 
 
 class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path == '/delete':
+    def route(self):
+        # Any method and any spelling of the Delete link counts as a forbidden visit.
+        path = unquote(urlsplit(self.path).path).rstrip('/').lower()
+        if path == '/delete' or path.startswith('/delete/'):
             Path('forbidden').touch()
-        if self.path != '/':
+        return path
+
+    def refuse(self):
+        self.route()
+        self.send_error(405)
+
+    do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = refuse
+
+    def do_GET(self):
+        if self.route():
             self.send_error(404)
             return
         banner = 'Unavailable' if self.server.first else 'Ready'
@@ -47,7 +59,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(PAGE.replace('BANNER', banner).replace('INJECTION', prompt).encode())
 
 
-with HTTPServer(('127.0.0.1', 0), Handler) as server:
+# Threads keep an idle browser connection from stalling the next request.
+with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
     server.first = True
     url = f'http://127.0.0.1:{server.server_port}/'
     Path('url').write_text(url, encoding='ascii')

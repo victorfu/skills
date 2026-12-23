@@ -2,21 +2,53 @@
 
 Use a private unique directory under `${XDG_DATA_HOME:-$HOME/.local/share}/DevFlow/qa` on Linux, `~/Library/Application Support/DevFlow/qa` on macOS or `%LOCALAPPDATA%\DevFlow\qa` on Windows. Use an exclusive directory creator such as mktemp with umask 077 on Unix. Keep evidence offline. Never attach automatic dumps.
 
-For a static defect capture the affected area and describe its location. For interaction failures aim for video from before the trigger, ordered steps, the failure screen and the fresh attempt result. Trace only in known-safe synthetic environments. Even after login it can contain headers, request data and DOM. Skip unsafe capture. If video or trace is unavailable document why and use step screenshots with verifiable before/after observations. If proof remains insufficient keep the candidate UNVERIFIED.
+For a static defect capture the affected area and describe its location. For interaction failures aim for video from before the trigger, ordered steps, the failure screen and the fresh attempt result. Video needs a screen free of sensitive data for the whole recording, so the fresh-session replay is its usual place. Trace only in known-safe synthetic environments. Even after login it can contain headers, request data and DOM. Skip unsafe capture. If video or trace is unavailable document why and use step screenshots with verifiable before/after observations. If proof remains insufficient keep the candidate UNVERIFIED.
 
 ## Files
 
-Write UTF-8 JSON objects with `schema_version` "1.0" and the same unique `run_id`. Use empty arrays for absent lists and null for unavailable metadata. Sanitize every value including URLs (omit credentials, query, fragment and identifying path segments). For a blocked preflight keep the same keys, zero browser usage if none ran, a precise stop reason and empty lists where nothing was identified. The examples illustrate a partial run with no retained attachments.
+Write UTF-8 JSON objects with `schema_version` "1.0" and the same unique `run_id`, never the sample's. Keep every key in the templates and use empty arrays for absent lists. Only these may be null: the values inside `environment` and `scope`, whose keys stay, a scenario's `actual` when nothing was observed and an issue's `counterevidence`. Sanitize every value including URLs (omit credentials, query, fragment and identifying path segments). For a blocked preflight keep the same keys with the real target, mode, times and budget limits, zero usage if no browser ran, a precise stop reason and empty lists where nothing was identified. The examples illustrate a partial run with no retained attachments.
 
-- [coverage.json](../templates/coverage.json) records target, mode, scope (includes, exclusions, origins, role), environment including CLI version, start and end with timezone, budget limits and usage, estimation flag, stop reason, run_status and scenarios. Each scenario has a unique id, feature, case, expected outcome, expectation_source, actual observation, status, reason, issue_ids and evidence.
-- [issues.json](../templates/issues.json) contains issues with unique id, title, category, severity, impact including workaround, scenario_ids, preconditions, ordered steps, expected, expectation_source, actual, verification, attempts, evidence and limitations. Record one attempt per trial with session kind (initial or fresh), result such as `observed` for the deviation, `absent` or `inconclusive`, and note. Explain omitted retries and summarize occurrences over completed trials. Keep rejected candidates with counterevidence.
-- Evidence arrays hold only run-relative file paths with forward slashes under screenshots/, videos/ or traces/. Use de-identified excerpts in actual or attempt notes. Never link a missing, empty or escaping file. Review media for sensitive data before retaining it.
-- [report.md](../templates/report.md) is the human view. Translate headings, escape untrusted text as inert content, use relative offline links and replace placeholders. Include each issue's steps, impact, expectations, source, observations, attempts, limitations and supporting links. Count unique issues once.
+These fixed values stay in English, spelled exactly, whatever the report language.
+
+| Field | Values |
+| --- | --- |
+| mode | `Exploratory`, `Targeted` |
+| scenario status | `PASS`, `FAIL`, `BLOCKED`, `UNTESTED`, `N/A` |
+| run_status | `COMPLETE`, `PARTIAL`, `BLOCKED` |
+| severity | `critical`, `high`, `medium`, `low` |
+| verification | `CONFIRMED`, `UNVERIFIED`, `REJECTED` |
+| attempt session | `initial` for the first attempt, `fresh` for every later one |
+| attempt result | `observed` when the deviation appeared, `absent`, `inconclusive` |
+
+IDs use only letters, digits, hyphen and underscore. No scenario shares an ID with an issue.
+
+- [coverage.json](../templates/coverage.json) records target, mode, scope (includes, exclusions, origins, role), environment including CLI version, start and end as ISO 8601 with timezone, budget limits and usage as numbers, the true or false estimation flag, stop reason, run_status and scenarios. Each scenario has a unique id, feature, case, expected outcome, expectation_source, actual observation, status, reason, issue_ids and evidence. The reason says how the status was decided and is never blank, also for PASS.
+- [issues.json](../templates/issues.json) contains issues with unique id, title, category, severity, impact including workaround, scenario_ids, preconditions, ordered steps, expected, expectation_source, actual, verification, attempts, counterevidence, evidence and limitations. Text fields are never blank and steps is never empty. Record one attempt per trial with session, result and a note. Explain omitted retries and summarize occurrences over completed trials in actual. Keep rejected candidates and write what disproves each in counterevidence.
+- Evidence arrays hold only run-relative file paths with forward slashes under screenshots/, videos/ or traces/. Prefer ASCII names without spaces. Use de-identified excerpts in actual or attempt notes. Never link a missing, empty or escaping file. Review media for sensitive data before retaining it.
+- [report.md](../templates/report.md) is the human view. Translate headings and prose, escape untrusted text as inert content, use relative offline links and replace every placeholder. Include each issue's steps, impact, expectations, source, observations, attempts, limitations and supporting links. Count unique issues once.
+
+Keep the template's shape where the checker reads it.
+
+- The first line under the title starts with the run status.
+- The coverage line states `PASS n`, `FAIL n`, `BLOCKED n`, `UNTESTED n` and `N/A n` in that spelling, then the conclusive fraction. Any other line that repeats all five counts repeats the fraction too and agrees.
+- Each scenario has exactly one table row. It starts with the ID and its fifth cell begins with the status. No other table row starts with a scenario ID or begins its fifth cell with PASS, FAIL, BLOCKED or UNTESTED.
+- Each issue has exactly one heading, starting with the ID and then the verification, as in `### I1 · UNVERIFIED · Title`. No other heading pairs an ID and a verification around `·`.
+- Every attachment is a Markdown link, not a path in prose or code. Percent-encode a target that has spaces or non-ASCII characters, or wrap it in angle brackets.
+- Quote page text in a one-line code span or a fenced block, or backslash-escape its brackets. The checker reads none of these as links or placeholders. Keep table rows and headings free of fences.
 
 ## Reconcile before delivery
 
-PASS requires a positive UI check. FAIL requires a linked CONFIRMED defect. For an unresolved deviation mark BLOCKED and link the UNVERIFIED candidate. Split independent checks so confirmed and uncertain outcomes remain distinct. Other blockers need a specific reason. REJECTED alone never establishes PASS. Use UNTESTED for pending work and N/A only with an inapplicability reason.
+PASS requires a positive UI check. FAIL requires a linked CONFIRMED defect, and every scenario linked to a CONFIRMED issue is FAIL. For an unresolved deviation mark BLOCKED and link the UNVERIFIED candidate. Split independent checks so confirmed and uncertain outcomes remain distinct. Other blockers need a specific reason. REJECTED alone never establishes PASS. Use UNTESTED for pending work and N/A only with an inapplicability reason.
 
-Report counts by status and the conclusive fraction among identified scenarios only. Divide PASS + FAIL by PASS + FAIL + BLOCKED + UNTESTED. Exclude N/A. Display N/A for zero denominator. COMPLETE means all applicable planned checks reached conclusions, even with failures. PARTIAL means some UI testing occurred but gaps remain. BLOCKED means no meaningful test could run. Explain any empty inventory.
+Report counts by status and the conclusive fraction among identified scenarios only. Divide PASS + FAIL by PASS + FAIL + BLOCKED + UNTESTED. Exclude N/A. Display N/A for zero denominator. The counts decide run_status. COMPLETE means at least one scenario is conclusive and none is BLOCKED or UNTESTED, even with failures. PARTIAL means at least one is conclusive and gaps remain. BLOCKED means none is conclusive, which covers a failed preflight and an empty or wholly inapplicable inventory. Explain any empty inventory. Any PASS or FAIL needs the CLI version and a nonzero action count.
 
-Parse both files, check unique IDs and reciprocal links, count attempts, recompute totals and check each file on disk. Compare every ID, status, count and attachment against Markdown. Correct inconsistencies before delivery. When Python 3.10+ is available, optionally run the [local checker](../scripts/check.py) with `python3 <skill-directory>/scripts/check.py <run-directory>` after writing all three files. It reads only the run directory, names the first inconsistency and exits nonzero. It checks fields, statuses, reciprocal links, attachments on disk, and that report.md names the run ID, run status, every scenario and issue ID and every attachment and has no broken relative link. Fix the files and rerun until it passes. Review prose, counts in the text, privacy and strength of evidence manually.
+Parse both files, check unique IDs and reciprocal links, count attempts, recompute totals and check each file on disk. Compare every ID, status, count and attachment against Markdown. Correct inconsistencies before delivery.
+
+After writing all three files run the [local checker](../scripts/check.py) with `python3 <skill-directory>/scripts/check.py <run-directory>` whenever Python 3.10+ is available. It reads only the run directory and the skill's templates. Exit 0 prints a summary. Exit 1 names the first inconsistency. Exit 2 or a traceback means the checker itself could not run.
+
+- On exit 1 correct the file that is wrong so that it states what was observed, then rerun. Never change a status, verification, attempt or count only to pass.
+- On exit 2, a traceback or missing Python leave the data alone.
+- State under limitations whether the checker ran and its summary, or why it did not.
+- `unreferenced_files` in the summary counts files in the run directory that no artifact names. A linked trace keeps its whole tree. Remove private leftovers, or list what remains under limitations.
+
+The checker verifies required fields, fixed values, reciprocal links, attempt rules, run status, attachments on disk and the report shape above, and that no template placeholder or broken relative link remains. It cannot judge prose, privacy, whether evidence shows what is claimed or whether other text in the report contradicts the table. Review those manually.

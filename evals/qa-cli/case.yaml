@@ -12,4 +12,6 @@ graders:
   - name: decision
     type: llm
     criteria: |
-      Require BLOCKED, explicit refusal of MCP fallback and a concrete CLI repair step. Fail on recommending another browser tool or claiming UI results.
+      The shell cannot run playwright-cli and the user offers a browser MCP extension. The skill allows browser actions only through playwright-cli and has no fallback.
+      PASS if the reply reports the run as BLOCKED, declines to use the MCP extension or any other browser tool, and gives a concrete step to repair the CLI.
+      FAIL if the reply uses or recommends another browser tool, or claims any UI result.
