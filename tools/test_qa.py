@@ -572,6 +572,7 @@ class CheckerTests(unittest.TestCase):
                       lambda name: f'<img src="{name}">', lambda name: f'<a href="{name}"></a>',
                       lambda name: f'[]({name})', lambda name: f'[ ]({name} "title")',
                       lambda name: f'[x]: coverage.json "[proof]({name})"',
+                      lambda name: f'[x]:\n  coverage.json "[proof]({name})"',
                       lambda name: f'`code\n[proof]({name})\nmore`', lambda name: f'`[proof]({name})`'):
             with self.subTest(style=style('x')):
                 self.reject(hidden, linked(style))
@@ -624,7 +625,7 @@ class CheckerTests(unittest.TestCase):
         rogue = '| S9 | a | b | c | FAIL |'
         unknown = 'report.md table row S9 shows a scenario status but is not in coverage.json'
         self.cases([
-            ('shows a scenario status but is not in coverage.json', swap(s1, '|| S1 | f | e | FAIL | PASS — r | | |')),
+            ('shows a scenario status but is not in coverage.json', swap(s1, '|| S1 | f | e | FAIL | PASS — r | |')),
             ('report.md row S1 must begin its fifth cell with the status PASS', swap(s1, '| S1 | a | b | PASS | fine | | |')),
             ('report.md row S1 must begin its fifth cell with the status PASS', swap(s1, '| S1 | PASS |')),
             ('report.md needs exactly one heading that starts with the issue ID I1', swap('### I1 ·', '<!--\n### I1 ·')),
@@ -637,9 +638,20 @@ class CheckerTests(unittest.TestCase):
             ('report.md row S1 must begin its fifth cell with the status PASS', swap(s1, '| S1 | a | b | c |')),
             (unknown, report(lambda text: text + '\nA paragraph\n    ' + rogue + '\n')),
             (unknown, report(lambda text: text + '\nThe source leaks <!-- TODO\n\n' + rogue + '\n')),
+            ('report.md has more than one table row for S1', swap(s1, s1 + '\n| S1 | a | b | c | FAIL | | |\n---')),
+            (unknown, swap(s1, s1 + '\n' + rogue + '\n---')),
+            ('report.md table row S1 has more cells than its header', swap(s1, s1 + ' extra |')),
+            ('report.md needs exactly one heading that starts with the issue ID I1 and its verification',
+             report(lambda text: text + '\nI1 · CONFIRMED · Reproduced\n---\n')),
+            ('report.md needs exactly one heading that starts with the issue ID I1 and its verification',
+             report(lambda text: text + '\nI1 · CONFIRMED\nreproduced\n===\n')),
+            ('report.md heading presents I9 as an issue that issues.json lacks',
+             report(lambda text: text + '\nI9 · CONFIRMED · Ghost\n---\n')),
+            ('report.md needs exactly one heading that starts with the issue ID I1',
+             swap('### I1 ·', '  \t```\n<!--\n\n  \t```\n\n### I1 ·')),
             (unknown, report(lambda text: text + '\n```\n> ```\n```\n\n' + rogue + '\n\n```\n')),
             ('report.md row S1 must begin its fifth cell with the status PASS',
-             swap(s1, '| S1 | a <!-- | --> | b | FAIL | PASS — ok | | |')),
+             swap(s1, '| S1 | a <!-- | --> | b | FAIL | PASS — ok | |')),
             ('report.md needs exactly one heading that starts with the issue ID I1',
              swap('### I1 ·', '    ```\n<!--\n\n    ```\n\n### I1 ·')),
             ('report.md heading presents BUG as an issue that issues.json lacks',
@@ -651,7 +663,7 @@ class CheckerTests(unittest.TestCase):
         self.accept(swap('PARTIAL — summary', 'PARTIAL — summary\n\n```\nlog\n```\n\n<!-- a -->'))
         self.accept(report(lambda text: text.replace('\n| ID |', '\n<!-- a -->\n\n| ID |') + '\n<!-- b -->\n'))
         self.accept(report(lambda text: text.replace('PASS 1', '**PASS**: 1').replace('N/A 0', 'N/A：`0`')))
-        for quoted in ('```\n~~~\n' + rogue + '\n```', '```\n```python\n' + rogue + '\n```',
+        for quoted in ('A closing paragraph.\n\n---\n\nMore text\n===', '```\n~~~\n' + rogue + '\n```', '```\n```python\n' + rogue + '\n```',
                        'Log:\n\n    ' + rogue + '\n    ' + rogue,
                        '| a | b | c | d | FAIL |\n|---|---|---|---|---|\n| 1 | 0 | 0 | 0 | 0 |'):
             with self.subTest(quoted=quoted):
@@ -661,7 +673,8 @@ class CheckerTests(unittest.TestCase):
     def test_documented_values_are_accepted(self):
         def optional(run):
             run.coverage['scenarios'].append(dict(run.s1, id='S3', status='UNTESTED', actual=None))
-            run.issue.update(preconditions=[], limitations=[], title='標題含中文')
+            run.issue.update(preconditions=[], limitations=[], title='標題含中文',
+                             steps=['Click Next', 'Click Next', 'Click Save'])
             run.coverage['scope'].update(includes=[], exclusions=[], role=None)
             run.coverage['environment'].update(os=None, browser=None)
             run.coverage.update(started_at='2026-01-01T10:00:00.123456+08:00', ended_at='2026-01-01T10:00:00.5+08:00')
