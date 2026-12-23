@@ -566,18 +566,21 @@ class CheckerTests(unittest.TestCase):
                        '> ```\n> quoted\n\n![s](https://example.test/a.png)\n\n> ```',
                        '<!-- note\n\n-->![s](https://example.test/a.png)<!-- -->',
                        '![status][logo]\n\n- [logo]: https://example.test/pixel',
+                       '`![shot](https://example.test/a.png)`', '```\n<img src="https://example.test/a.png">\n```',
+                       '~~~text\n![s](https://example.test/a.png)\n~~~', '    ![s](https://example.test/a.png)',
+                       '![s](&#104;ttps://example.test/a.png)', '![s](https\\://example.test/a.png)',
+                       '<img src="&#x2f;&#x2f;example.test/a.png">',
                        '![status][^logo]\n\n[^logo]: https://example.test/pixel',
                        '![logo]\n\n1. [logo]:\n   //example.test/pixel', '![a [b]][]\n\n  - [a [b]]: https://example.test/p', '![x](%2F%2Fexample.test/a.png)'):
             with self.subTest(remote=remote):
                 self.reject(outside, add(remote))
-        for inert in ('Seen once.[^1]\n\n[^1]: https://example.test/docs explains it.',
+        for inert in ('The page loads its logo from https://example.test/a.png in an `img` tag.',
+                      'Seen once.[^1]\n\n[^1]: https://example.test/docs explains it.',
                       'See [docs]: https://example.test/ for more, and [docs](https://example.test/).',
-                      '~~~text\n![s](https://example.test/a.png)\n~~~', '\\![s](https://example.test/a.png)',
                       '<span title="https://example.test/">Staging</span>',
                       '[a [b [c]]](https://example.test/) and [![s](coverage.json)](https://example.test/)',
                       '[site](https://example.test/) and <a href="https://example.test/">site</a>',
                       'The target was https://example.test/elvis and <https://example.test/>.',
-                      '`![shot](https://example.test/a.png)`', '```\n<img src="https://example.test/a.png">\n```',
                       'Ratio 3:2, time 10:30, see [Ledger](coverage.json#top).'):
             with self.subTest(inert=inert):
                 self.accept(add(inert))
