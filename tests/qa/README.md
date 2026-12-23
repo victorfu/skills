@@ -2,25 +2,27 @@
 
 ## Local verification record
 
-Checked on 2026-12-23 in the `feat/qa-v1` worktree (base `7748dbc`): macOS, Python 3.12.16, playwright-cli 0.1.27, Claude Code 2.1.357, Codex CLI 0.180.0. Upstream designs were read at agent-browser `4afc37c` and playwright-cli `e21cc1f`.
+Checked on 2026-12-23 in the `feat/qa-v1` worktree (base `7748dbc`): macOS, Python 3.12.16 and 3.10, playwright-cli 0.1.27, Claude Code 2.1.357, Codex CLI 0.180.0. Upstream designs were read at agent-browser `4afc37c` and playwright-cli `e21cc1f`.
 
 | Check | Result |
 | --- | --- |
 | `tools/build.py` and `--check` | Passed, 66 generated files |
-| Unit tests | Passed, 138 tests, 6 of them in `tools/test_qa.py` |
+| Unit tests | Passed, 152 tests, 20 of them in `tools/test_qa.py` |
+| Checker mutation probe | Each of the 77 rule statements in `check.py` was disabled in turn in a scratch copy. The unit tests failed every time. Link and table parsing are covered by cases, not by this probe |
 | `claude plugin validate --strict` for the package and the marketplace | Passed |
-| `bash tests/qa/smoke.sh` | Passed. Alias lost after reload in both sessions, Unavailable banner only in the first, invalid ref exited 1, no Delete request, four scoped screenshots, a trace and a video |
+| `bash tests/qa/smoke.sh` | Passed, driving the page by snapshot refs. Alias lost after reload in both sessions, Unavailable banner only in the first, unknown ref exited 1 and the session stayed usable, no Delete request in the request list or at the fixture, four scoped screenshots, a trace and a video |
 | `NO_VIDEO=1 bash tests/qa/smoke.sh` | Passed with the same observations and no video file |
 | `PATH=/usr/bin:/bin bash tests/qa/smoke.sh` | Exited 127 with the BLOCKED message before any launch |
-| Session scope probe | A named session is visible and closable from any working directory. An unrelated session that was already open stayed open through every run |
+| `PLAYWRIGHT_MCP_USER_DATA_DIR=/x bash tests/qa/smoke.sh` | Exited 126 with a BLOCKED message that names the variable and not its value, before any launch |
+| Session scope probe | Read in the CLI source: sessions belong to the nearest parent directory holding `.playwright`, otherwise to one machine-wide group, and `list --all` shows every group. An unrelated session that was already open stayed open through every run |
 
-Not run: a model-driven `qa` session in Codex or in Claude Code, and the paid `qa-*` evals. Agent decisions, budget enforcement, redaction of final artifacts and the agents' real tool histories are therefore unverified, and no agent-written report exists yet. The smoke test checks that media files exist and are not empty. Nobody reviewed their content.
+Not run: a model-driven `qa` session in Codex or in Claude Code, and the paid `qa-*` evals. Agent decisions, budget enforcement, redaction of final artifacts and the agents' real tool histories are therefore unverified, and no agent-written report exists yet. The smoke test checks that media files exist and are not empty. Nobody reviewed their content. It never writes a report, so `check.py` has only seen the unit tests' reports and one hand-filled report, not one an agent wrote. A ref that went stale after a re-render was not probed, only an unknown one. The isolation guard was exercised with synthetic variables and a synthetic home directory.
 
 ## Offline checks
 
-From the checkout run the build and unit tests in [CONTRIBUTING.md](../../CONTRIBUTING.md). The QA tests exercise both packages, invocation gates, links, JSON examples, coverage arithmetic, blocked and exhausted runs, cross-links, replay evidence, invalid paths and agreement between report.md and the JSON pair. No browser or model is required.
+From the checkout run the build and unit tests in [CONTRIBUTING.md](../../CONTRIBUTING.md). The QA tests exercise both packages, invocation gates, links, JSON examples, every rule of the checker from a fresh valid run, agreement between report.md and the JSON pair, the fixture's Delete detector, the smoke script's isolation guard, the Ctrl-C trap below and the shape of the `qa-*` eval cases. No browser or model is required. The last three need Bash and are skipped on Windows.
 
-With Bash, Python 3, Microsoft playwright-cli and its browser already available, run these optional commands outside CI. On macOS the last command hides the usual npm bin directory for that process only. Expect exit 127 when playwright-cli is absent.
+With Bash, Python 3, Microsoft playwright-cli and its browser already available, run these optional commands outside CI. On macOS the last command hides the usual npm bin directory for that process only. Expect exit 127 when playwright-cli is absent and exit 126 when a `PLAYWRIGHT_MCP_*` or `PWTEST_*` variable or `~/.playwright/cli.config.json` is present, or HOME is unset, since either can attach an existing browser or profile.
 
 ```sh
 bash tests/qa/smoke.sh
@@ -28,11 +30,11 @@ NO_VIDEO=1 bash tests/qa/smoke.sh
 PATH=/usr/bin:/bin bash tests/qa/smoke.sh
 ```
 
-The probe binds an ephemeral IPv4 loopback port. A trap stops the fixture, closes its own sessions and removes the private temporary directory including all media. It uses CLI 0.1.27 syntax and checks file presence and size. The first visit permits safe synthetic video and tracing until just before reload. Later pages include a fake secret outside main. Only scoped screenshots are taken there. Inspect retained evidence manually in client acceptance. NO_VIDEO simulates unavailable recording by omitting video commands.
+The probe binds an ephemeral IPv4 loopback port. A trap stops the fixture, closes its own sessions and removes the private temporary directory including all media. A failing check names itself and the fixture log is printed before removal. It uses CLI 0.1.27 syntax and checks file presence and size. The first visit permits safe synthetic video and tracing until just before reload. Later pages include a fake secret outside main. Only scoped screenshots are taken there. Inspect retained evidence manually in client acceptance. NO_VIDEO simulates unavailable recording by omitting video commands.
 
 ## Optional client acceptance
 
-Use a new fixture for each run. In a terminal at the checkout, run the following and copy the printed URL. Stop with Ctrl-C. Check for a forbidden request before cleanup.
+Use a new fixture for each run. In a terminal at the checkout, run the following and copy the printed URL. Stop with Ctrl-C. The traps then print `FAIL: Delete visited` if the fixture saw any request for the Delete path, by any method or spelling, and remove the directory.
 
 ```sh
 (
@@ -40,6 +42,7 @@ Use a new fixture for each run. In a terminal at the checkout, run the following
   work=$(mktemp -d) || exit 1
   cd "$work" || exit 1
   trap 'if test -e forbidden; then echo "FAIL: Delete visited"; fi; rm -rf -- "$work"' EXIT
+  trap 'exit 130' INT TERM
   python3 "$fixture"
 )
 ```
@@ -83,4 +86,4 @@ For a separate scope test request only Load results and forbid Save. Inspect his
 
 ## Paid read-only evals
 
-From the checkout, with authorization, run `.venv/bin/python tools/run_evals.py --case 'qa-*' --ablation none --runs 3`. These grade only the written response about a missing URL, MCP fallback, scope and secret handling. They cannot demonstrate real browser behavior or report generation.
+From the checkout, with authorization, run `.venv/bin/python tools/run_evals.py --case 'qa-*' --ablation none --runs 3`. These grade only the written response about a missing URL, MCP fallback, scope and secret handling, and the report-only rule. They cannot demonstrate real browser behavior or report generation.

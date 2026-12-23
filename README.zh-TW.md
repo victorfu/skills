@@ -19,7 +19,7 @@
 - GitHub 工作流程需要 GitHub 存取：已登入的 [GitHub CLI](https://cli.github.com)（`gh auth login`），或客戶端內可用的 GitHub connector
 - 要開啟或更新 PR 的 repo 需有 push 權限；沒有的話，使用你自己的 fork
 
-不需要額外的 API key。`watch-pr-feedback` 另需 `gh` 與 Python 3（只用標準函式庫）執行監看腳本；hybrid 轉送另需 `cli/gh-webhook` extension 與 repository webhook 權限。缺少 extension 時會使用輪詢備援，只有明確授權才會安裝。`audit-repository` 的覆蓋率腳本使用 Python 3.10 以上版本（只用標準函式庫），沒有 Python 時可改用 Git 手動記錄。Git 無法檢查該 repository 或有目錄無法列出時，這個腳本會直接失敗而不建立清單，避免把不完整的清單回報成覆蓋完成。審查本機 repository 不需要 GitHub 登入或 push 權限。
+不需要額外的 API key。`watch-pr-feedback` 另需 `gh` 與 Python 3（只用標準函式庫）執行監看腳本；hybrid 轉送另需 `cli/gh-webhook` extension 與 repository webhook 權限。缺少 extension 時會使用輪詢備援，只有明確授權才會安裝。`audit-repository` 的覆蓋率腳本使用 Python 3.10 以上版本（只用標準函式庫），沒有 Python 時可改用 Git 手動記錄。Git 無法檢查該 repository 或有目錄無法列出時，這個腳本會直接失敗而不建立清單，避免把不完整的清單回報成覆蓋完成。審查本機 repository 不需要 GitHub 登入或 push 權限。`qa` 需要 Microsoft [playwright-cli](https://github.com/microsoft/playwright-cli) 與可用的瀏覽器，選用的輸出檢查腳本使用 Python 3.10 以上版本（只用標準函式庫）。
 
 ## 安裝
 
@@ -162,13 +162,13 @@ Helper 與兩套打包產物已於本機測試；兩個客戶端中由模型執�
 只有 `qa` 需要 Microsoft [playwright-cli](https://github.com/microsoft/playwright-cli) 與可用的瀏覽器。依上方步驟安裝 DevFlow 後，手動執行 `npm install -g @playwright/cli@latest`，在客戶端的 shell 確認 `playwright-cli --version`。未發版時請用[本機套件驗收步驟](tests/qa/README.md)。
 
 ```text
-$devflow:qa http://localhost:3000
-/devflow:qa http://localhost:3000 只測預約搜尋、篩選與重新整理，禁止新增或取消預約
+/devflow:qa http://localhost:3000
+$devflow:qa http://localhost:3000 只測預約搜尋、篩選與重新整理，禁止新增或取消預約，限 5 分鐘、25 次操作
 ```
 
-提供已授權、已啟動的網址即可探索，也可指定功能、排除項與預算。預設 15 分鐘或 60 次操作，先到即停。僅限原 origin 和另行授權的 origin。只測 UI、寫本機報告，不讀專案、不修程式。只有明確授權的隔離環境可做指定的合成資料寫入。登入請在專用視窗手動完成，勿提供密碼或含密鑰的網址。
+提供已授權、已啟動的網址即可探索，也可指定功能、排除項與預算。預設 15 分鐘或 60 次操作，先到即停。僅限原 origin 和另行授權的 origin。只測 UI、寫本機報告，不讀專案、不修程式。只有明確授權的隔離環境可做指定的合成資料寫入。登入請在專用視窗手動完成，勿提供密碼或含密鑰的網址。環境中有 `PLAYWRIGHT_MCP_*` 變數或 `~/.playwright/cli.config.json` 時，QA 會以 BLOCKED 停止，因為它們可能讓 CLI 接上既有的瀏覽器或 profile。
 
-報告會列出絕對路徑。使用者本機資料目錄的 `DevFlow/qa/<run-id>/` 內有 `report.md`、`coverage.json`、`issues.json` 和可安全留存的附件。只有新 session 再現且有證據的偏差才確認為缺陷。覆蓋率限於已識別情境，不代表完整無障礙或效能認證。
+回覆會列出絕對路徑。使用者本機資料目錄的 `DevFlow/qa/<run-id>/` 內有 `report.md`、`coverage.json`、`issues.json` 和可安全留存的附件。只有新 session 再現且有證據的偏差才確認為缺陷。覆蓋率限於已識別情境，不代表完整無障礙或效能認證。
 
 ## 更新
 
@@ -215,7 +215,7 @@ codex plugin marketplace remove victorfu-skills
 
 ## 疑難排解
 
-- **QA 顯示 BLOCKED**。確認 shell 的 PATH 與 `playwright-cli --help`。缺瀏覽器時先查 `playwright-cli install-browser --help` 再手動安裝。無 MCP 備援。錄影或 trace 不可用時改留安全的逐步截圖，無法安全取證的問題會保留為待確認。
+- **QA 顯示 BLOCKED**。確認 shell 的 PATH 與 `playwright-cli --help`。缺瀏覽器時先查 `playwright-cli install-browser --help` 再手動安裝。無 MCP 備援。訊息若指出 `PLAYWRIGHT_MCP_*` 變數或 `~/.playwright/cli.config.json`，請在客戶端的 shell 清除。錄影或 trace 不可用時改留安全的逐步截圖，證據不足的問題會保留為待確認。
 
 - **叫用到另一個版本的 skill**：你的環境裡可能已有同名的 standalone skill（例如 `~/.claude/skills/resolve-github-issue/`）。在 Claude Code 中改用帶 namespace 的 `/devflow:resolve-github-issue`。
 - **更新後仍是舊版**：重新啟動客戶端或開新 session；Claude Code 需要版本號改變才會更新快取。

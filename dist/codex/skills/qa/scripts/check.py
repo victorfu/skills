@@ -1,143 +1,393 @@
-"""Check a local QA run directory for consistency. Reads local files only."""
+"""Check a local QA run directory for consistency. Reads local files only.
+
+Exit 0 prints a JSON summary. Exit 1 names the first inconsistency in the run's files.
+Exit 2 means the checker could not run. A traceback is a checker bug, never a data error.
+"""
 from collections import Counter
+from datetime import datetime
 import json
+import math
+import os
 from pathlib import Path
 import re
 import sys
 from urllib.parse import unquote
 
-SCENARIO_FIELDS = 'id feature case expected expectation_source actual status reason issue_ids evidence'
+TEMPLATES = Path(__file__).resolve().parent.parent / 'templates'
+ARTIFACTS = ('coverage.json', 'issues.json', 'report.md')
+COVERAGE_FIELDS = ('schema_version run_id target mode scope environment started_at ended_at '
+                   'budget stop_reason run_status scenarios').split()
+BUDGET_NUMBERS = ('seconds', 'actions', 'used_seconds', 'used_actions')
+SCENARIO_FIELDS = ('id feature case expected expectation_source actual status reason '
+                   'issue_ids evidence').split()
 ISSUE_FIELDS = ('id title category severity impact scenario_ids preconditions steps expected '
-                'expectation_source actual verification attempts evidence limitations')
+                'expectation_source actual verification attempts counterevidence evidence '
+                'limitations').split()
+MODES = ('Exploratory', 'Targeted')
+STATUSES = ('PASS', 'FAIL', 'BLOCKED', 'UNTESTED', 'N/A')
+VERDICTS = ('CONFIRMED', 'UNVERIFIED', 'REJECTED')
+SEVERITIES = ('critical', 'high', 'medium', 'low')
+RESULTS = ('observed', 'absent', 'inconclusive')
 EVIDENCE_DIRS = ('screenshots', 'videos', 'traces')
+
+
+class Invalid(Exception):
+    """The run's files are inconsistent."""
 
 
 def require(condition, message):
     if not condition:
-        raise ValueError(message)
+        raise Invalid(message)
 
 
-def index(rows, fields, kind):
+def fields(row, names, where):
+    require(isinstance(row, dict), f'{where} must be an object')
+    missing = sorted(set(names) - row.keys())
+    require(not missing, f'{where} lacks {", ".join(missing)}')
+
+
+def text(row, key, where):
+    value = row[key]
+    require(isinstance(value, str) and value.strip(), f'{where} {key} must be a non-blank string')
+    return value
+
+
+def strings(row, key, where, nonempty=False):
+    value = row[key]
+    require(isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value),
+            f'{where} {key} must be an array of non-blank strings')
+    require(value or not nonempty, f'{where} {key} is empty')
+    require(len(set(value)) == len(value), f'{where} {key} repeats a value')
+    return value
+
+
+def choice(row, key, allowed, where):
+    value = row[key]
+    require(isinstance(value, str) and value in allowed,
+            f'{where} {key} must be one of {", ".join(allowed)}')
+    return value
+
+
+def moment(row, key):
+    value = text(row, key, 'coverage.json')
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + '+00:00' if value.endswith('Z') else value)
+    except ValueError:
+        parsed = None
+    require(parsed and parsed.tzinfo, f'coverage.json {key} must be an ISO 8601 time with a timezone')
+    return parsed
+
+
+def load(root, name):
+    def pairs(items):
+        repeated = [key for key, count in Counter(key for key, _ in items).items() if count > 1]
+        require(not repeated, f'{name} repeats the key {repeated[0] if repeated else ""}')
+        return dict(items)
+    try:
+        data = json.loads((root / name).read_text(encoding='utf-8'), object_pairs_hook=pairs)
+    except OSError as error:
+        raise Invalid(f'{name} cannot be read: {error.strerror}') from None
+    except (ValueError, RecursionError) as error:
+        raise Invalid(f'{name} is not UTF-8 JSON: {error}') from None
+    require(isinstance(data, dict), f'{name} must hold a JSON object')
+    return data
+
+
+def index(rows, names, kind):
     require(isinstance(rows, list), f'{kind} list must be an array')
     result = {}
     for row in rows:
         require(isinstance(row, dict), f'{kind} entries must be objects')
-        missing = sorted(set(fields.split()) - row.keys())
-        require(not missing, f'{kind} {row.get("id", "?")} lacks {", ".join(missing)}')
-        key = row['id']
-        require(isinstance(key, str) and key, f'{kind} has an empty ID')
+        key = row.get('id')
+        require(isinstance(key, str) and re.fullmatch(r'[A-Za-z0-9_-]+', key),
+                f'{kind} ID must use only letters, digits, hyphen and underscore')
+        fields(row, names, f'{kind} {key}')
         require(key not in result, f'duplicate {kind} ID {key}')
         result[key] = row
     return result
 
 
 def inside(root, name, what):
-    path = (root / name).resolve()
-    require(path.is_relative_to(root) and path.is_file() and path.stat().st_size,
-            f'{what} {name} is missing, empty or outside the run directory')
+    try:
+        path = (root / name).resolve()
+        found = path.is_relative_to(root) and path.is_file() and path.stat().st_size > 0
+    except (OSError, ValueError, RuntimeError):
+        found = False
+    shown = name if len(name) <= 120 else name[:117] + '...'
+    require(found, f'{what} {shown} is missing, empty or outside the run directory')
 
 
-def check_report(root, tokens, evidence):
-    path = root / 'report.md'
-    require(path.is_file(), 'report.md is missing')
-    report = path.read_text(encoding='utf-8')
-    for token in tokens:
-        require(re.search(rf'(?<![\w-]){re.escape(token)}(?![\w-])', report),
-                f'report.md does not mention {token}')
-    for name in evidence:
-        require(name in report, f'report.md does not link {name}')
-    for link in re.findall(r'\]\(([^)\s]+)\)', report):
-        target = unquote(link.split('#')[0])
+# Tokens are ASCII, so only ASCII neighbours can extend them. A CJK character next to one cannot.
+EDGE = '[A-Za-z0-9_-]'
+
+
+def mentions(token, where):
+    return re.search(rf'(?<!{EDGE}){re.escape(token)}(?!{EDGE})', where)
+
+
+def strings_in(value):
+    if isinstance(value, str):
+        yield value
+    for item in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+        yield from strings_in(item)
+
+
+def link_targets(prose):
+    """Relative targets of real links: inline, reference-style and HTML tags. Escaped text is inert."""
+    prose = prose.replace('\\(', '%28').replace('\\)', '%29')
+    prose = re.sub(r'\\\[[^\]\n]*\]', ' ', prose)
+    prose = re.sub(r'\\[\\\[\]<>]', ' ', prose)
+    found = re.findall(r'\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+)'
+                       r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)""", prose)
+    found += re.findall(r'(?m)^ {0,3}\[(?!\^)[^\]\n]+\]:\s*(<[^<>\n]*>|\S+)', prose)
+    found += re.findall(r"""(?i)<[a-z][^<>]*?\s(?:src|href)\s*=\s*["']([^"'\n]+)["']""", prose)
+    targets = set()
+    for item in found:
+        target = unquote((item[1:-1] if item.startswith('<') else item).split('#')[0])
         if target and not re.match(r'[a-zA-Z][a-zA-Z0-9+.-]*:', target):
-            inside(root, target, 'report.md link')
+            targets.add(target.removeprefix('./'))
+    return targets
 
 
-def check(root):
-    root = root.resolve()
-    coverage, issues = (json.loads((root / name).read_text(encoding='utf-8'))
-                        for name in ('coverage.json', 'issues.json'))
-    require(coverage['schema_version'] == issues['schema_version'] == '1.0',
+def check_report(root, coverage, issues, scenarios, findings, counts, fraction, evidence, placeholders):
+    try:
+        report = (root / 'report.md').read_text(encoding='utf-8-sig')
+    except FileNotFoundError:
+        raise Invalid('report.md is missing') from None
+    except (OSError, ValueError) as error:
+        raise Invalid(f'report.md cannot be read as UTF-8: {error}') from None
+    # Fenced blocks and comments are never structure. Code spans stay on one line, so a stray
+    # backtick cannot swallow a row, and they only matter for links and quoted placeholders.
+    blocks = re.sub(r'(?ms)^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[`~]*[ \t]*$|<!--.*?-->', '', report)
+    prose = re.sub(r'(?<!\\)(`+)(?!`).*?(?<!`)\1(?!`)', '', blocks)
+    try:
+        quoted = list(strings_in([coverage, issues]))
+    except RecursionError:
+        raise Invalid('the JSON files are nested too deeply') from None
+    for placeholder in sorted(placeholders):
+        # A token the page really showed is quoted in code or held by the JSON too.
+        require(placeholder not in prose or any(placeholder in value for value in quoted),
+                f'report.md still holds the template placeholder {placeholder}')
+    require(mentions(coverage['run_id'], report), f'report.md does not mention the run ID {coverage["run_id"]}')
+    lines = [line.rstrip('\r') for line in blocks.split('\n')]
+    state = coverage['run_status']
+    body = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith('#')]
+    require(body and re.match(rf'[*_`]*{state}(?![A-Za-z0-9-])', body[0]),
+            f'report.md summary line must start with the run status {state}')
+
+    tally = {status: re.compile(rf'(?<![A-Za-z0-9_/-]){re.escape(status)} (\d+)(?!{EDGE})') for status in STATUSES}
+    tallies = [line for line in lines if all(pattern.search(line) for pattern in tally.values())]
+    require(tallies, 'report.md needs a coverage line that states ' + ', '.join(f'{status} n' for status in STATUSES))
+    for line in tallies:
+        end = 0
+        for status in STATUSES:
+            match = tally[status].search(line)
+            require((match[1].lstrip('0') or '0') == str(counts[status]),
+                    f'report.md coverage line must state "{status} {counts[status]}"')
+            end = max(end, match.end())
+        shown = re.search(r'(?<![A-Za-z0-9_/-])(\d+/\d+|N/A)(?![A-Za-z0-9_/-])', line[end:])
+        require(shown and shown[1] == fraction,
+                f'report.md coverage line must state the conclusive fraction {fraction} after the counts')
+
+    rows = {}
+    for number, line in enumerate(lines):
+        if not line.lstrip().startswith('|'):
+            continue
+        plain = [cell.strip() for cell in re.split(r'(?<!\\)\|', line.strip().strip('|'))]
+        cells = [cell.strip('*_`') for cell in plain]
+        key = plain[0] if plain[0] in scenarios else cells[0]
+        if re.fullmatch(r'[ \t|:-]*-[ \t|:-]*', ''.join(lines[number + 1:number + 2])):
+            continue  # a header row
+        if key in scenarios:
+            require(key not in rows, f'report.md has more than one table row for {key}')
+            rows[key] = cells
+        else:
+            require(len(cells) < 5 or not any(re.match(rf'{re.escape(status)}(?![A-Za-z0-9/-])', cells[4])
+                                              for status in STATUSES[:4]),
+                    f'report.md table row {key} shows a scenario status but is not in coverage.json')
+    for key, scenario in scenarios.items():
+        require(key in rows, f'report.md has no coverage table row for {key}')
+        status = scenario['status']
+        require(len(rows[key]) > 4 and re.match(rf'{re.escape(status)}(?![A-Za-z0-9/-])', rows[key][4]),
+                f'report.md row {key} must begin its fifth cell with the status {status}')
+
+    heads = {}
+    for line in lines:
+        match = re.match(rf' {{0,3}}#+\s+[*_`]*([A-Za-z0-9_-]+)[*_`]*\s*·\s*[*_`]*({"|".join(VERDICTS)})(?![A-Za-z0-9-])',
+                         line)
+        if match:
+            require(match[1] in findings, f'report.md heading presents {match[1]} as an issue that issues.json lacks')
+        match = re.match(r' {0,3}#+\s+[*_`]*([A-Za-z0-9_-]+)(?![A-Za-z0-9_-])', line)
+        if match and match[1] in findings:
+            heads.setdefault(match[1], []).append(line)
+    for key, issue in findings.items():
+        require(len(heads.get(key, ())) == 1, f'report.md needs exactly one heading that starts with the issue ID {key}')
+        verdict = issue['verification']
+        require(re.match(rf' {{0,3}}#+\s+[*_`]*{re.escape(key)}[\W_]*{verdict}(?![A-Za-z0-9-])', heads[key][0]),
+                f'report.md heading for {key} must read "{key} · {verdict}" before the title')
+
+    targets = link_targets(prose)
+    for name in evidence:
+        require(name in targets, f'report.md does not link {name}')
+    for target in sorted(targets):
+        inside(root, target, 'report.md link')
+
+
+def unreferenced(root, evidence):
+    """Files the run left behind that no artifact names. Whole trace trees count as referenced."""
+    keep = set(ARTIFACTS) | set(evidence)
+    trees = tuple('/'.join(name.split('/')[:2]) + '/' for name in evidence
+                  if name.startswith('traces/') and name.count('/') > 1)
+    extra = []
+    for folder, _, names in os.walk(root):
+        for name in names:
+            relative = Path(folder, name).relative_to(root).as_posix()
+            if relative not in keep and not relative.startswith(trees):
+                extra.append(relative)
+    return sorted(extra)
+
+
+def check(root, placeholders=(), sample_id=None):
+    try:
+        root = root.resolve()
+        found = root.is_dir()
+    except (OSError, ValueError, RuntimeError):
+        found = False
+    require(found, 'the run directory does not exist')
+    coverage, issues = load(root, 'coverage.json'), load(root, 'issues.json')
+    fields(coverage, COVERAGE_FIELDS, 'coverage.json')
+    fields(issues, ('schema_version', 'run_id', 'issues'), 'issues.json')
+    require(coverage['schema_version'] == '1.0' and issues['schema_version'] == '1.0',
             'schema_version must be "1.0" in both files')
-    require(coverage['run_id'] and coverage['run_id'] == issues['run_id'],
-            'run_id is empty or differs between files')
-    require(coverage['mode'] in ('Exploratory', 'Targeted'), 'mode must be Exploratory or Targeted')
-    missing = sorted({'target', 'scope', 'environment', 'started_at', 'ended_at', 'stop_reason'}
-                     - coverage.keys())
-    require(not missing, f'coverage.json lacks {", ".join(missing)}')
-    missing = sorted({'seconds', 'actions', 'used_seconds', 'used_actions', 'estimated'}
-                     - coverage['budget'].keys())
-    require(not missing, f'budget lacks {", ".join(missing)}')
-    require('cli_version' in coverage['environment'], 'environment lacks cli_version')
-    require(coverage['stop_reason'], 'stop_reason is empty')
+    run_id = text(coverage, 'run_id', 'coverage.json')
+    require(run_id == issues['run_id'], 'run_id differs between files')
+    require(run_id != sample_id, f'run_id {run_id} is the template sample, use the ID of this run')
+    choice(coverage, 'mode', MODES, 'coverage.json')
+    text(coverage, 'target', 'coverage.json')
+    text(coverage, 'stop_reason', 'coverage.json')
+    fields(coverage['scope'], ('includes', 'exclusions', 'origins', 'role'), 'scope')
+    environment, budget = coverage['environment'], coverage['budget']
+    fields(environment, ('os', 'browser', 'cli_version'), 'environment')
+    version = environment['cli_version']
+    require(version is None or isinstance(version, str) and version.strip(),
+            'environment cli_version must be a non-blank string or null')
+    fields(budget, (*BUDGET_NUMBERS, 'estimated'), 'budget')
+    for name in BUDGET_NUMBERS:
+        value = budget[name]
+        require(isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < math.inf,
+                f'budget {name} must be a number of zero or more')
+    require(isinstance(budget['estimated'], bool), 'budget estimated must be true or false')
+    require(moment(coverage, 'started_at') <= moment(coverage, 'ended_at'),
+            'coverage.json ended_at is earlier than started_at')
     scenarios = index(coverage['scenarios'], SCENARIO_FIELDS, 'scenario')
     findings = index(issues['issues'], ISSUE_FIELDS, 'issue')
+    shared = sorted(scenarios.keys() & findings.keys())
+    require(not shared, f'{shared[0] if shared else ""} is both a scenario ID and an issue ID')
+
+    for key, issue in findings.items():
+        where = f'issue {key}'
+        for name in ('title', 'category', 'impact', 'expected', 'expectation_source', 'actual'):
+            text(issue, name, where)
+        choice(issue, 'severity', SEVERITIES, where)
+        verdict = choice(issue, 'verification', VERDICTS, where)
+        strings(issue, 'scenario_ids', where, nonempty=True)
+        strings(issue, 'steps', where, nonempty=True)
+        strings(issue, 'preconditions', where)
+        strings(issue, 'limitations', where)
+        trials = issue['attempts']
+        require(isinstance(trials, list) and trials, f'{where} records no attempt')
+        for number, trial in enumerate(trials, 1):
+            fields(trial, ('session', 'result', 'note'), f'{where} attempt {number}')
+            require(trial['session'] == ('initial' if number == 1 else 'fresh'),
+                    f'{where} attempts must be one "initial" session followed by "fresh" sessions')
+            choice(trial, 'result', RESULTS, f'{where} attempt {number}')
+            text(trial, 'note', f'{where} attempt {number}')
+        seen = [trial['result'] == 'observed' for trial in trials]
+        counter = issue['counterevidence']
+        require(counter is None or isinstance(counter, str),
+                f'{where} counterevidence must be a string or null')
+        if verdict == 'CONFIRMED':
+            require(issue['evidence'], f'{where} is CONFIRMED without evidence')
+            require(seen[0] and any(seen[1:]),
+                    f'{where} is CONFIRMED without "observed" in both the initial and a fresh session')
+        if verdict == 'REJECTED':
+            require(counter and counter.strip(), f'{where} is REJECTED without counterevidence')
+
     counts = Counter()
     for key, scenario in scenarios.items():
-        status = scenario['status']
-        require(status in ('PASS', 'FAIL', 'BLOCKED', 'UNTESTED', 'N/A'), f'{key} has unknown status {status}')
-        require(scenario['reason'], f'{key} has no reason')
-        require(status != 'PASS' or scenario['actual'], f'{key} is PASS without an observed result')
+        where = f'scenario {key}'
+        for name in ('feature', 'case', 'expected', 'expectation_source', 'reason'):
+            text(scenario, name, where)
+        status = choice(scenario, 'status', STATUSES, where)
+        actual = scenario['actual']
+        require(actual is None or isinstance(actual, str), f'{where} actual must be a string or null')
+        require(status not in ('PASS', 'FAIL') or actual and actual.strip(),
+                f'{where} is {status} without an observed result in actual')
         counts[status] += 1
         verdicts = set()
-        require(isinstance(scenario['issue_ids'], list), f'{key} issue_ids must be an array')
-        for ref in scenario['issue_ids']:
-            require(ref in findings, f'{key} links unknown issue {ref}')
-            require(key in findings[ref]['scenario_ids'], f'issue {ref} does not link back to {key}')
+        for ref in strings(scenario, 'issue_ids', where):
+            require(ref in findings, f'{where} links unknown issue {ref}')
+            require(key in findings[ref]['scenario_ids'], f'issue {ref} does not link back to scenario {key}')
             verdicts.add(findings[ref]['verification'])
         require((status == 'FAIL') == ('CONFIRMED' in verdicts),
-                f'{key}: FAIL needs a linked CONFIRMED issue, and a CONFIRMED issue needs FAIL')
+                f'{where}: FAIL needs a linked CONFIRMED issue, and a CONFIRMED issue needs FAIL')
         require('UNVERIFIED' not in verdicts or status == 'BLOCKED',
-                f'{key} links an UNVERIFIED issue and must be BLOCKED')
+                f'{where} links an UNVERIFIED issue and must be BLOCKED')
     for key, issue in findings.items():
-        linked = issue['scenario_ids']
-        require(isinstance(linked, list) and linked, f'{key} links no scenario')
-        for ref in linked:
-            require(ref in scenarios, f'{key} links unknown scenario {ref}')
-            require(key in scenarios[ref]['issue_ids'], f'scenario {ref} does not link back to {key}')
-        require(issue['severity'] in ('critical', 'high', 'medium', 'low'), f'{key} has unknown severity')
-        require(issue['verification'] in ('CONFIRMED', 'UNVERIFIED', 'REJECTED'),
-                f'{key} has unknown verification')
-        trials = issue['attempts']
-        require(isinstance(trials, list) and trials, f'{key} records no attempt')
-        require(all(isinstance(t, dict) and t.get('result') and 'note' in t for t in trials),
-                f'{key} attempts need session, result and note')
-        require(trials[0].get('session') == 'initial'
-                and all(t.get('session') == 'fresh' for t in trials[1:]),
-                f'{key} attempts must be one initial session followed by fresh sessions')
-        if issue['verification'] == 'CONFIRMED':
-            require(issue['expectation_source'], f'{key} is CONFIRMED without an expectation source')
-            require(issue['evidence'], f'{key} is CONFIRMED without evidence')
-            require(trials[0]['result'] == 'observed'
-                    and any(t['result'] == 'observed' for t in trials[1:]),
-                    f'{key} is CONFIRMED without the deviation observed in both the initial and a fresh session')
+        for ref in issue['scenario_ids']:
+            require(ref in scenarios, f'issue {key} links unknown scenario {ref}')
+            require(key in scenarios[ref]['issue_ids'], f'scenario {ref} does not link back to issue {key}')
+
     evidence = []
-    for item in [*scenarios.values(), *findings.values()]:
-        require(isinstance(item['evidence'], list), f'{item["id"]} evidence must be an array')
-        for name in item['evidence']:
-            parts = name.split('/') if isinstance(name, str) else ['']
-            require(parts[0] in EVIDENCE_DIRS and len(parts) > 1
-                    and not {'', '.', '..'}.intersection(parts)
-                    and '\\' not in name and ':' not in name,
-                    f'{item["id"]} evidence must be a relative path under {", ".join(EVIDENCE_DIRS)}')
-            inside(root, name, 'evidence')
-            evidence.append(name)
+    for kind, rows in (('scenario', scenarios), ('issue', findings)):
+        for key, row in rows.items():
+            for name in strings(row, 'evidence', f'{kind} {key}'):
+                parts = name.split('/')
+                require(parts[0] in EVIDENCE_DIRS and len(parts) > 1
+                        and not {'', '.', '..'}.intersection(parts)
+                        and '\\' not in name and ':' not in name,
+                        f'{kind} {key} evidence must be a relative path under {", ".join(EVIDENCE_DIRS)}')
+                inside(root, name, 'evidence')
+                evidence.append(name)
+
     done = counts['PASS'] + counts['FAIL']
     total = done + counts['BLOCKED'] + counts['UNTESTED']
-    state = coverage['run_status']
-    require(state in ('COMPLETE', 'PARTIAL', 'BLOCKED'), 'run_status must be COMPLETE, PARTIAL or BLOCKED')
-    require(state != 'COMPLETE' or done == total, 'run_status COMPLETE with BLOCKED or UNTESTED scenarios')
-    require(state != 'BLOCKED' or not done, 'run_status BLOCKED with conclusive scenarios')
-    check_report(root, [coverage['run_id'], state, *scenarios, *findings], evidence)
-    return {'counts': dict(counts), 'conclusive': f'{done}/{total}' if total else 'N/A',
-            'issues': dict(Counter(i['verification'] for i in findings.values()))}
+    state = choice(coverage, 'run_status', ('COMPLETE', 'PARTIAL', 'BLOCKED'), 'coverage.json')
+    expected = 'BLOCKED' if not done else 'COMPLETE' if done == total else 'PARTIAL'
+    require(state == expected,
+            f'run_status {state} does not fit {done} conclusive of {total} scenarios, which is {expected}')
+    require(not done or version, 'PASS or FAIL results need environment cli_version')
+    require(not done or budget['used_actions'] >= 1, 'PASS or FAIL results need budget used_actions above zero')
+    fraction = f'{done}/{total}' if total else 'N/A'
+    check_report(root, coverage, issues, scenarios, findings, counts, fraction, evidence, placeholders)
+    extra = unreferenced(root, evidence)
+    return {'counts': {status: counts[status] for status in STATUSES}, 'conclusive': fraction,
+            'issues': dict(Counter(issue['verification'] for issue in findings.values())),
+            'unreferenced_files': len(extra), 'unreferenced_sample': extra[:20]}
+
+
+def main(arguments):
+    sys.stderr.reconfigure(errors='backslashreplace')
+    if sys.version_info < (3, 10):
+        print('check.py needs Python 3.10 or newer. Record that the checker did not run.', file=sys.stderr)
+        return 2
+    if len(arguments) != 1:
+        print('Usage: check.py RUN_DIRECTORY', file=sys.stderr)
+        return 2
+    try:
+        placeholders = set(re.findall(r'\{[^{}\n]+\}', (TEMPLATES / 'report.md').read_text(encoding='utf-8')))
+        sample_id = json.loads((TEMPLATES / 'coverage.json').read_text(encoding='utf-8'))['run_id']
+    except (OSError, ValueError, KeyError) as error:
+        print(f'check.py cannot read its templates ({error}). Record that the checker did not run.',
+              file=sys.stderr)
+        return 2
+    try:
+        print(json.dumps(check(Path(arguments[0]), placeholders, sample_id)))
+    except Invalid as error:
+        print(f'Invalid QA output: {error}', file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 2:
-        sys.exit('Usage: check.py RUN_DIRECTORY')
-    try:
-        print(json.dumps(check(Path(sys.argv[1]))))
-    except KeyError as error:
-        sys.exit(f'Invalid QA output: missing field {error}')
-    except (ValueError, OSError, TypeError, AttributeError, RuntimeError) as error:
-        sys.exit(f'Invalid QA output: {error}')
+    sys.exit(main(sys.argv[1:]))

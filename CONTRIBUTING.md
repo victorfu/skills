@@ -72,7 +72,7 @@ claude plugin validate .claude-plugin/marketplace.json --strict
 .venv/bin/python tools/run_evals.py --case 'audit-*' --ablation none --runs 4 --max-cost-usd 3
 ```
 
-`run_evals.py` refuses to run when `dist/` is stale, assembles `dist/claude` and `evals/` in a temporary directory so nothing from `evals/` ships, and copies reports to `evals/results/` (gitignored). Each run is a real model call on your account (about $0.15 per run; the 12 cases at 3 runs each cost about $5.60), so evals run by hand and not in CI.
+`run_evals.py` refuses to run when `dist/` is stale, assembles `dist/claude` and `evals/` in a temporary directory so nothing from `evals/` ships, and copies reports to `evals/results/` (gitignored). Each run is a real model call on your account (about $0.15 per run; the 16 cases at 3 runs each cost about $7), so evals run by hand and not in CI.
 
 Rules for cases:
 
