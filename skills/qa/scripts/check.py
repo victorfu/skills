@@ -234,10 +234,14 @@ DEFINITION = rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+){
 # The only ways to write "![" and "<" plus a letter in a report. Everything a renderer could
 # turn into an image or a tag starts with one of them, so any other use is refused, quoted or
 # not, and nothing here has to predict how a renderer reads odd markup.
-# An image: one line, a plain label, a relative address, and no character that could end it
-# early (a backslash, a backtick, a table pipe) and leave its label to a link definition.
-IMAGE = re.compile(r"""!\[[^\[\]\\<>`|\n]*\]\((?:<([^<>\\`|&\n]+)>|([^\s()<>\\`|&"']+))"""
-                   r"""(?:[ \t]+(?:"[^"\\<>`|\n]*"|'[^'\\<>`|\n]*'))?\)""")
+# An image: one line, a plain label, and a relative path of listed characters only. A slash, a
+# space or a control character at its start could make it remote or no address at all.
+LOCAL = r'[\w.%-][\w.%~#?=+,@!$*;/-]*'
+WRAPPED = r'<([\w.%-][\w.%~#?=+,@!$*;/() -]*)>'
+IMAGE = re.compile(rf"""!\[([^\[\]\\<>`|\x00-\x1f\x7f]*)\]\((?:{WRAPPED}|({LOCAL}))"""
+                   r"""(?:[ \t]+(?:"[^"\\<>`|\x00-\x1f\x7f]*"|'[^'\\<>`|\x00-\x1f\x7f]*'))?\)""")
+# An attachment path in angle brackets. No element has such a name, so it is not a tag.
+ATTACHED = re.compile(rf"""<(?:{'|'.join(EVIDENCE_DIRS)})/(?![^<>]*//)[\w.%~#?=+,@!$*;/() -]+>""")
 # A tag without attributes loads nothing, except that a style or script holds content that
 # can. An anchor's address and an autolink wait for a click.
 TAG = re.compile(r"""(?i)<(?!style|script)[a-z][a-z0-9-]*[ \t]*/?>|<a href="[^"<>\n]*">|<[a-z][a-z0-9+.-]+:[^\s<>]*>""")
@@ -248,13 +252,17 @@ def loads(report):
     odd = 0
     for start in re.finditer(r'!\[', report):
         image = IMAGE.match(report, start.start())
-        address = unquote(image[1] or image[2]) if image else ':'
+        address = unquote(image[2] or image[3]) if image else '/'
         odd += address[0] in '/\\' or ':' in address
+        # Whatever stops an image from being read as one, it then borrows a definition of its label.
+        if image and image[1].strip():
+            label = r'\s+'.join(map(re.escape, image[1].split()))
+            odd += bool(re.search(rf'(?i)\[\s*{label}\s*\]:', report))
     for start in re.finditer(r'<[a-zA-Z]', report):
         # A link address in angle brackets is no tag as long as it holds no "=".
         address = re.search(r'\](?:\(|:[ \t]*)$', report[max(0, start.start() - 40):start.start()]) \
             and re.match(r'(?i)<(?!style|script)[^<>=\n]+>', report[start.start():])
-        odd += not (address or TAG.match(report, start.start()))
+        odd += not (address or TAG.match(report, start.start()) or ATTACHED.match(report, start.start()))
     return odd
 
 
@@ -392,7 +400,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
                 f'report.md row {key} must begin its fifth cell with the status {status}')
         # The sixth cell names this scenario's issues, all of them and no others.
         # Read from the source, where only an inline link hides nothing a reader would see.
-        cell = INLINE.sub(lambda match: match[2], ''.join(listed[key][5:6])).strip()
+        cell = re.sub('(?<!`)' + INLINE.pattern, lambda match: match[2], ''.join(listed[key][5:6])).strip()
         named = [re.sub(r'^(\*\*|\*|`)(.*)\1$', r'\2', name) for name in re.split(r'[\s,;，、]+', cell) if name]
         if not scenario['issue_ids'] and cell in ('-', '–', '—', 'none', 'None', '無', '无'):
             named = []
