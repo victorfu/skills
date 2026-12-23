@@ -566,6 +566,10 @@ class CheckerTests(unittest.TestCase):
                        '> ```\n> quoted\n\n![s](https://example.test/a.png)\n\n> ```',
                        '<!-- note\n\n-->![s](https://example.test/a.png)<!-- -->',
                        '![status][logo]\n\n- [logo]: https://example.test/pixel',
+                       '![x](< //example.test/p>)', '![x](<\t//example.test/p>)', '![x](\u00a0//example.test/p)',
+                       '![x](coverage.json#\x7f)\n\n[x]: https://example.test/p',
+                       '![A  shot](coverage.json)\n\n- [a SHOT]: https://example.test/p',
+                       '[x](<screenshots/a style=url(//example.test/p)>',
                        '![x](coverage.json "a\\")\n\n[x]: https://example.test/p',
                        '![x](coverage.json "a ` b") `\n\n[x]: https://example.test/p',
                        '| ![x](coverage.json "a|b") |\n| --- |\n\n[x]: https://example.test/p',
@@ -757,7 +761,7 @@ class CheckerTests(unittest.TestCase):
             ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| |')),
             ('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', '| none |')),
             *[('report.md row S2 must list exactly its issue IDs in the sixth cell: I1', swap('| I1 |', f'| {cell} |'))
-              for cell in ('[I1][BUG]', '[I1][404]', 'I1, none', 'I1 I1', '—')],
+              for cell in ('`[I1](#BUG)`', '` [I1](#BUG) `', '[I1][BUG]', '[I1][404]', 'I1, none', 'I1 I1', '—')],
             ('report.md row S1 must list exactly its issue IDs in the sixth cell: none',
              swap(s1, s1.replace('|  |', '| I1 |', 1))),
             ('report.md row S1 must list exactly its issue IDs in the sixth cell: I2',
@@ -807,7 +811,8 @@ class CheckerTests(unittest.TestCase):
             run.issue['id'] = 'none'
             run.s2['issue_ids'] = ['none']
         self.accept(plainly_named)
-        self.accept(swap('| I1 |', '| [I1](issues.json) |'))
+        for cell in ('[I1](issues.json)', '`I1`', '[`I1`](issues.json)', '**I1**'):
+            self.accept(swap('| I1 |', f'| {cell} |'))
         self.accept(swap(s1, s1.replace('|  |', '| — |', 1)))
         self.accept(swap('| I1 |', '| **I1**, |'))
         self.accept(report(lambda text: text + '\n#### I1 步驟\n\n| Attempt | Result |\n| :-- | --: |\n| 1 | observed |\n'))
@@ -848,6 +853,18 @@ class CheckerTests(unittest.TestCase):
             ('scenario S1 evidence repeats a value',
              lambda run: run.s1.update(evidence=[run.file('screenshots/a.png')] * 2)),
         ])
+
+    def test_attachment_names(self):
+        for name, target in (('a(1)=b.png', '<screenshots/a(1)=b.png>'), ('A&B.png', 'screenshots/A%26B.png'),
+                             ('步驟 1.png', '<screenshots/步驟 1.png>'), ('步驟.png', 'screenshots/步驟.png')):
+            for mark in ('!', ''):
+                with self.subTest(name=name, mark=mark):
+                    def attach(run):
+                        run.confirm()
+                        run.issue['evidence'] = [run.file(f'screenshots/{name}')]
+                        run.s2['evidence'] = []
+                        run.report = run.markdown(lambda _: f'{mark}[shot]({target})')
+                    self.accept(attach)
 
     def test_template_filled_as_documented_passes(self):
         run = self.new()

@@ -7,7 +7,7 @@ Checked on 2026-12-23 in the `feat/qa-v1` worktree (base `7748dbc`): macOS, Pyth
 | Check | Result |
 | --- | --- |
 | `tools/build.py` and `--check` | Passed, 66 generated files |
-| Unit tests | Passed, 155 tests, 23 of them in `tools/test_qa.py` |
+| Unit tests | Passed, 156 tests, 24 of them in `tools/test_qa.py` |
 | Checker mutation probe | Measured at `40c9c46`, before the remote-image and regular-file rules: in a scratch copy each of the 80 rule statements in `check.py` (a call to `require`, `fields`, `text`, `strings`, `choice`, `optional` or `inside`) was deleted in turn, and the checker tests failed every time. Of 574 finer mutants (a dropped condition, a swapped comparison, a changed constant) 112 still pass, mostly in Markdown parsing, message truncation and the Python version guard, so those parts rest on the listed cases only |
 | `claude plugin validate --strict` for the package and the marketplace | Passed |
 | `bash tests/qa/smoke.sh` | Passed, driving the page by snapshot refs. Alias lost after reload in both sessions, Unavailable banner only in the first, unknown ref exited 1 and the session stayed usable, each close said closed and the daemon and its browser child were gone, a close of an unknown session said it is not open and was not taken as closed, the page itself but no Delete request in the request list and none at the fixture, four scoped screenshots, a trace and a video |
