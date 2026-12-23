@@ -233,55 +233,53 @@ DEFINITION = rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+){
 
 
 class Loads(HTMLParser):
-    """Addresses an HTML tag would load when the report opens. An anchor only waits for a click."""
-    LOADING = ('src', 'srcset', 'poster', 'data', 'background')
+    """Counts what an HTML tag could fetch when the report opens: a remote address in any
+    attribute, a style that names a URL, or a style sheet. An anchor's href waits for a click,
+    and descriptive attributes fetch nothing."""
+    INERT = ('title', 'alt', 'cite', 'datetime', 'lang', 'id', 'class', 'name', 'value')
 
     @classmethod
     def found(cls, text):
         parser = cls()
-        parser.remote = set()
+        parser.count = 0
         try:
             parser.feed(text)
             parser.close()
         except (AssertionError, ValueError):  # markup the parser gives up on: keep what it found
             pass
-        return parser.remote
+        return parser.count
 
     def handle_starttag(self, tag, attributes):
+        self.count += tag in ('style', 'base', 'meta')
         for name, value in attributes:
-            if value and (name in self.LOADING or name == 'href' and tag != 'a'):
-                for part in value.split(',') if name == 'srcset' else [value]:
-                    if re.match(r'\s*(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[/\\]{2})', part):
-                        self.remote.add(part.strip())
+            value = value or ''
+            if name == 'style':
+                self.count += 'url' in value.lower() or '@import' in value.lower()
+            elif name in self.INERT or name.startswith('aria-') or (tag, name) == ('a', 'href'):
+                continue
+            else:
+                self.count += bool(re.search(r'(?:^|[\s,])\s*(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[/\\]{2})', value))
 
 
-def loads(text):
-    """Remote addresses a viewer would fetch when it opens the text. Every image is followed
-    from its opening bracket to wherever its address starts, across line breaks and the
-    markers of a blockquote or list. A definition counts once any image could use one."""
-    away = r'(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[/\\]{2}|%2[fF]%2[fF])'
-    found = Loads.found(text)
-    # Without container markers an address split over lines reads the way a renderer joins it.
-    flat = re.sub(r'(?m)^[ \t]*(?:(?:>|[-*+]|\d+[.)])[ \t]*)+', '', text)
-    for body in (text, flat):
-        referenced = False
-        for match in re.finditer(r'!\[', body):
-            depth, at = 1, match.end()
-            while depth and at < len(body):
-                depth += (body[at] == '[') - (body[at] == ']')
-                at += 1
-            if depth:
-                continue
-            if body[at:at + 1] != '(':
-                referenced = True  # a full, collapsed or shortcut reference
-                continue
-            address = re.match(rf'\(\s*<?\s*({away}[^\s)>]*)', body[at:])
-            if address:
-                found.add(address[1])
-        found.update(re.findall(rf'(?m)^[ \t]*\[(?!\^)[^\]\n]+\]:\s*<?({away}\S*)', body))
-        if referenced:
-            found.update(re.findall(rf'\]:\s*<?({away}\S*)', body))
-    return found
+# The one way to write an image: on one line, a plain label, and a relative address with no
+# scheme, no leading slash and nothing that needs decoding. Everything a renderer might turn
+# into an image starts with these two characters, so any other use of them is refused.
+IMAGE = re.compile(r"""!\[[^\[\]\\<>`\n]*\]\((?:<(?![/\\])[^<>:\\&\n]+>|(?![/\\])[^\s()<>:\\&]+)"""
+                   r"""(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?\)""")
+
+
+def loads(report):
+    """How many things in the report could fetch from outside the run directory when it opens.
+    Nothing is exempt as quoted, because that is where a checker and a renderer can disagree."""
+    odd = 0
+    for start in re.finditer(r'!\[', report):
+        image = IMAGE.match(report, start.start())
+        # Percent-encoding must not smuggle in a scheme or a leading slash either.
+        address = unquote(image[0].split('](', 1)[1].lstrip('<')) if image else ':'
+        odd += bool(re.match(r'[/\\]', address) or ':' in address.split('"')[0].split("'")[0])
+    # A tag split over lines inside a blockquote or list is whole again without the markers.
+    flat = re.sub(r'(?m)^[ \t]*(?:(?:>|[-*+]|\d+[.)])[ \t]*)+', '', report)
+    return odd + max(Loads.found(report), Loads.found(flat))
 
 
 def link_targets(blocks):
@@ -295,18 +293,14 @@ def link_targets(blocks):
     text = re.sub(r'\\[\\\[\]<>!]', 'x', text)
     defined = re.findall(DEFINITION, text)
     # A viewer loads an image when the report opens. A definition can stand behind one.
-    shown, hidden, loaded, pending = [], [], list(defined), [re.sub(DEFINITION, '', text)]
+    shown, hidden, pending = [], [], [re.sub(DEFINITION, '', text)]
     while pending:
         for image, label, target in INLINE.findall(pending.pop()):
             (shown if image or label.strip() else hidden).append(target)
-            if image:
-                loaded.append(target)
             pending.append(label)  # an image inside the link text is a link of its own
-    for tag, name, double, single, bare in re.findall(
-            r"""(?i)<([a-z][a-z0-9]*)[^<>]*?\s(src|srcset|poster|href)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"'<>]+))""", text):
+    for double, single, bare in re.findall(
+            r"""(?i)<[a-z][a-z0-9]*[^<>]*?\s(?:src|srcset|poster|href)\s*=\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"'<>]+))""", text):
         hidden.append(double or single or bare)
-        if name.lower() != 'href' or tag.lower() != 'a':  # only an anchor waits for a click
-            loaded.append(double or single or bare)
 
     def plain(item):
         return unquote((item[1:-1] if item.startswith('<') else item).strip().split('#')[0])
@@ -317,9 +311,7 @@ def link_targets(blocks):
 
     def relative(items):
         return {plain(item).removeprefix('./') for item in items if plain(item) and not remote(plain(item))}
-    external = {plain(item) for item in loaded if remote(plain(item))}
-    external.update(loads(text))
-    return relative(shown), relative(defined), relative(shown + hidden + defined), external
+    return relative(shown), relative(defined), relative(shown + hidden + defined)
 
 
 def visible(line):
@@ -383,7 +375,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         # A table splits at pipes before it reads links, so reduce links cell by cell.
         return [visible(cell).strip() for cell in re.split(r'(?<!\\)\|', inner)]
 
-    rows, width, tabled = {}, None, set()
+    rows, listed, width, tabled = {}, {}, None, set()
     for number, line in enumerate(source):
         pipes = len(re.findall(r'(?<!\\)\|', line))
         # Outside a table a pipe quoted in a code span is only text.
@@ -411,6 +403,7 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         if key in scenarios:
             require(key not in rows, f'report.md has more than one table row for {key}')
             rows[key] = cells
+            listed[key] = plain  # unstripped, so an ID keeps its own underscores
         else:
             require(len(cells) < 5 or not any(re.match(rf'{re.escape(status)}(?![A-Za-z0-9/-])', cells[4])
                                               for status in STATUSES[:4]),
@@ -421,12 +414,10 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         require(len(rows[key]) > 4 and re.match(rf'{re.escape(status)}(?![A-Za-z0-9/-])', rows[key][4]),
                 f'report.md row {key} must begin its fifth cell with the status {status}')
         # The sixth cell names this scenario's issues, all of them and no others.
-        named = set(re.findall(r'[A-Za-z0-9][A-Za-z0-9_-]*', ''.join(rows[key][5:6])))
-        ghost = sorted(name for name in named - set(findings)
-                       if re.search('[A-Za-z]', name) and re.search(r'\d', name))
-        require(not ghost, f'report.md row {key} names the issue {ghost[0] if ghost else ""}, which issues.json lacks')
-        require(named & set(findings) == set(scenario['issue_ids']),
-                f'report.md row {key} must list its issue IDs in the sixth cell: '
+        named = [name.strip('*`') for name in re.split(r'[\s,;，、]+', ''.join(listed[key][5:6]))]
+        named = {name for name in named if name and name not in ('-', '–', '—', 'none', 'None', '無', '无')}
+        require(named == set(scenario['issue_ids']),
+                f'report.md row {key} must list exactly its issue IDs in the sixth cell: '
                 f'{", ".join(scenario["issue_ids"]) or "none"}')
 
     # A line underlined with = or - is a heading too. Present it the way the # form reads.
@@ -460,15 +451,11 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         require(re.match(rf' {{0,3}}#+\s+[*_`]*{re.escape(key)}[\W_]*{verdict}(?![A-Za-z0-9-])', titled[0]),
                 f'report.md heading for {key} must read "{key} · {verdict}" before the title')
 
-    shown, defined, targets, external = link_targets(blocks)
-    # Deciding what is quoted is where a checker and a renderer can disagree, so remote images
-    # are refused everywhere in the file, code included, once with character references and
-    # backslash escapes resolved the way a link address resolves them.
-    external |= loads(report) | loads(re.sub(r'\\([!-/:-@\[-`{-~])', r'\1', html.unescape(report)))
-    # A viewer may fetch a remote image as soon as the report opens. The address itself can be
-    # sensitive, so it is not echoed.
-    require(not external, f'report.md has {len(external)} image or link definition target(s) outside the run '
-                          'directory, counting quoted code. Write an address as plain text or an ordinary link')
+    shown, defined, targets = link_targets(blocks)
+    outside = loads(report)
+    require(not outside, f'report.md has {outside} image(s) or HTML tag(s) that could load from outside the run '
+                         'directory. Write an image only as ![text](path) with a relative path on one line, also inside '
+                         'quoted code, and a web address as plain text or an ordinary link')
     for name in evidence:
         require(name in shown, f'report.md does not link {name} with an inline image or a link that has text')
     for target in sorted(targets):
