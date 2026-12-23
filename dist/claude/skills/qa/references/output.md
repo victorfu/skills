@@ -34,7 +34,7 @@ Keep the template's shape where the checker reads it.
 - Each scenario has exactly one table row. It starts with the ID and its fifth cell begins with the status. No other table row starts with a scenario ID or begins its fifth cell with PASS, FAIL, BLOCKED or UNTESTED.
 - Each issue has exactly one heading, starting with the ID and then the verification, as in `### I1 · UNVERIFIED · Title`. No other heading starts with an ID-like word and then a verification.
 - Every attachment is an inline Markdown image or an inline link with text, not a path in prose or code, a reference definition or an HTML tag. Percent-encode a target that has spaces or non-ASCII characters, or wrap it in angle brackets.
-- Quote page text in a one-line code span, a fenced or indented code block, or backslash-escape its brackets. The checker reads none of these as links or placeholders, and no code block or HTML comment as structure. Under a list item use a fenced block. Inside a table cell write a pipe as `\|`, also in a code span.
+- Quote page text in a one-line code span, a fenced or indented code block, or backslash-escape its brackets. The checker reads none of these as links or placeholders, and no code block or HTML comment as structure. Under a list item use a fenced block. Inside a table cell write a pipe as `\|`, also in a code span, and give no row more cells than the header.
 
 ## Reconcile before delivery
 

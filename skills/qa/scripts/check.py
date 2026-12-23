@@ -52,12 +52,12 @@ def text(row, key, where):
     return value
 
 
-def strings(row, key, where, nonempty=False):
+def strings(row, key, where, nonempty=False, unique=True):
     value = row[key]
     require(isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value),
             f'{where} {key} must be an array of non-blank strings')
     require(value or not nonempty, f'{where} {key} is empty')
-    require(len(set(value)) == len(value), f'{where} {key} repeats a value')
+    require(not unique or len(set(value)) == len(value), f'{where} {key} repeats a value')
     return value
 
 
@@ -146,7 +146,7 @@ def quotations_removed(report):
     kept, fence, listed, blank, code = [], None, False, True, False
     for line in report.split('\n'):
         line = line.rstrip('\r')
-        indented = re.match(r' {4}|\t', line)
+        indented = re.match(r' {0,3}\t| {4}', line)
         # A fence may sit inside a blockquote, and only a list item lets it sit deeper than three spaces.
         marker = re.match(r'((?:[ \t]*>)*)[ \t]*(`{3,}|~{3,})(.*)', line)
         if fence:
@@ -189,7 +189,7 @@ def quotations_removed(report):
 LABEL = r'((?:[^\[\]\n]|\n(?![ \t]*\n)|\[[^\[\]\n]*\])*)'
 TITLE = r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?"""
 INLINE = re.compile(rf'(!?)\[{LABEL}\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){TITLE}\s*\)')
-DEFINITION = rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:[ \t]*(<[^<>\n]*>|\S+){TITLE}[ \t]*$'
+DEFINITION = rf'(?m)^ {{0,3}}\[(?!\^)[^\]\n]+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+){TITLE}[ \t]*$'
 
 
 def link_targets(blocks):
@@ -266,17 +266,29 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         fractions += bool(shown)
     require(fractions, f'report.md coverage line must state the conclusive fraction {fraction} after the counts')
 
-    rows = {}
-    for number, line in enumerate(lines):
-        if not line.lstrip().startswith('|') and len(re.findall(r'(?<!\\)\|', line)) < 4:
-            continue  # neither a row with a leading pipe nor one wide enough to hold a status
+    def split(line):
         # Drop one outer pipe on each side. A second one is an empty cell and shifts the columns.
         inner = re.sub(r'(?<!\\)\|$', '', line.strip().removeprefix('|'))
-        plain = [cell.strip() for cell in re.split(r'(?<!\\)\|', inner)]
+        return [cell.strip() for cell in re.split(r'(?<!\\)\|', inner)]
+
+    rows, width = {}, None
+    for number, line in enumerate(lines):
+        if not line.lstrip().startswith('|') and len(re.findall(r'(?<!\\)\|', line)) < 4:
+            width = None
+            continue  # neither a row with a leading pipe nor one wide enough to hold a status
+        # Drop one outer pipe on each side. A second one is an empty cell and shifts the columns.
+        plain = split(line)
         cells = [cell.strip('*_`') for cell in plain]
         key = plain[0] if plain[0] in scenarios else cells[0]
-        if re.fullmatch(r'[ \t|:-]*-[ \t|:-]*', ''.join(lines[number + 1:number + 2])):
-            continue  # a header row
+        below = ''.join(lines[number + 1:number + 2])
+        # A header opens a table and sits on a delimiter row with pipes. A bare --- is a rule.
+        if width is None and '|' in below and re.fullmatch(r'[ \t|:-]*-[ \t|:-]*', below):
+            width = len(split(below))
+            continue
+        if width is None:
+            width = 0  # a table without a header, or the delimiter row itself
+        # A renderer drops cells beyond the header's, and anything linked in them.
+        require(not width or len(plain) <= width, f'report.md table row {key} has more cells than its header')
         if key in scenarios:
             require(key not in rows, f'report.md has more than one table row for {key}')
             rows[key] = cells
@@ -290,8 +302,19 @@ def check_report(root, coverage, issues, scenarios, findings, counts, fraction, 
         require(len(rows[key]) > 4 and re.match(rf'{re.escape(status)}(?![A-Za-z0-9/-])', rows[key][4]),
                 f'report.md row {key} must begin its fifth cell with the status {status}')
 
+    # A line underlined with = or - is a heading too. Present it the way the # form reads.
+    titles = []
+    for number, line in enumerate(lines):
+        under = re.fullmatch(r' {0,3}(?:=+|-+)[ \t]*', ''.join(lines[number + 1:number + 2]))
+        if under and line.strip() and '|' not in line and not re.match(r' {0,3}#', line):
+            first = number
+            while first and lines[first - 1].strip() and not re.match(r' {0,3}(?:#|[-=]+[ \t]*$)', lines[first - 1]):
+                first -= 1
+            titles.append('# ' + ' '.join(part.strip() for part in lines[first:number + 1]))
+        else:
+            titles.append(line)
     heads = {}
-    for line in lines:
+    for line in titles:
         match = re.match(rf' {{0,3}}#+\s+[*_`]*([A-Za-z0-9_-]+)(?![A-Za-z0-9_-])([^A-Za-z0-9\n]*)'
                          rf'({"|".join(VERDICTS)})(?![A-Za-z0-9-])', line)
         # With the template's separator any first word is an ID. With another separator only a
@@ -389,7 +412,7 @@ def check(root, placeholders=(), sample_id=None):
         choice(issue, 'severity', SEVERITIES, where)
         verdict = choice(issue, 'verification', VERDICTS, where)
         strings(issue, 'scenario_ids', where, nonempty=True)
-        strings(issue, 'steps', where, nonempty=True)
+        strings(issue, 'steps', where, nonempty=True, unique=False)  # a step may recur
         strings(issue, 'preconditions', where)
         strings(issue, 'limitations', where)
         trials = issue['attempts']
