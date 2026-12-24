@@ -1,4 +1,4 @@
-"""Offline tests for pr-cross-review/scripts/review_ledger.py, run as the program the hosts run."""
+"""Offline tests for cross-review/scripts/review_ledger.py, run as the program the hosts run."""
 import copy
 import json
 from pathlib import Path
@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / 'skills/pr-cross-review/scripts/review_ledger.py'
+SCRIPT = ROOT / 'skills/cross-review/scripts/review_ledger.py'
 HEAD, BASE = 'a' * 40, 'b' * 40
 CLAIM = {'id': 'F-001', 'severity': 'high', 'location': 'a.py:1', 'claim': 'It breaks.', 'failure_scenario': 'On empty input.'}
 

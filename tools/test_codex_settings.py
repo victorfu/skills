@@ -1,4 +1,4 @@
-"""Offline tests for pr-cross-review/scripts/codex_settings.py: Codex is never run, its session files are made here."""
+"""Offline tests for cross-review/scripts/codex_settings.py: Codex is never run, its session files are made here."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'skills/pr-cross-review/scripts'))
+sys.path.insert(0, str(ROOT / 'skills/cross-review/scripts'))
 import codex_settings
 
 THREAD = '01a29870-0d9d-7531-a722-808afd2979a1'

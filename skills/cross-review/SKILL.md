@@ -1,9 +1,9 @@
 ---
-name: pr-cross-review
+name: cross-review
 description: Review a pull request with two independent reviewers (Claude and Codex), have each side try to refute the other's findings, and report only what survives. Works from Claude Code or Codex; both must be installed and signed in.
 ---
 
-# PR Cross Review
+# Cross Review
 
 Two reviewers work independently, then each side's findings are attacked by the other side. The value comes from that independence: never show one reviewer the other's findings before section 3.
 

@@ -1,5 +1,5 @@
 {
-  "about": "One small pull request and what each party says about it, shared by tools/test_cross_review_e2e.py and docs/pr-cross-review-rehearsal.md. No model is involved: the reviewers answer from this file.",
+  "about": "One small pull request and what each party says about it, shared by tools/test_cross_review_e2e.py and docs/cross-review-rehearsal.md. No model is involved: the reviewers answer from this file.",
   "files": {
     "base": {
       "shop.py": "def discount(total, percent):\n    return total * (1 - percent / 100)\n"

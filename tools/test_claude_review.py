@@ -1,4 +1,4 @@
-"""Offline tests for pr-cross-review/scripts/claude_review.py: claude is never run (a stand-in process is), git runs in a temporary repo."""
+"""Offline tests for cross-review/scripts/claude_review.py: claude is never run (a stand-in process is), git runs in a temporary repo."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
@@ -13,10 +13,10 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'skills/pr-cross-review/scripts'))
+sys.path.insert(0, str(ROOT / 'skills/cross-review/scripts'))
 import claude_review
 
-SCRIPT = ROOT / 'skills/pr-cross-review/scripts/claude_review.py'
+SCRIPT = ROOT / 'skills/cross-review/scripts/claude_review.py'
 REVIEW = {'summary': 's', 'findings': [], 'not_checked': []}
 CLAIMS = [{'id': 'F-001', 'severity': 'high', 'location': 'a.txt:1', 'claim': 'breaks', 'failure_scenario': 'x'}]
 

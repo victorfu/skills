@@ -1,6 +1,6 @@
-# Rehearsing `pr-cross-review` with fixed inputs
+# Rehearsing `cross-review` with fixed inputs
 
-Some stages of `pr-cross-review` are instructions that the host model carries out: writing the ledger, arbitrating, and writing the report. No unit test can run those. This page gives a fixed scenario for rehearsing them by hand, in either client, and says what to look for.
+Some stages of `cross-review` are instructions that the host model carries out: writing the ledger, arbitrating, and writing the report. No unit test can run those. This page gives a fixed scenario for rehearsing them by hand, in either client, and says what to look for.
 
 What is covered where:
 
@@ -15,7 +15,7 @@ Only the last one shows what the models find. The first two run offline in CI.
 
 ## Scenario
 
-`tools/fixtures/pr-cross-review/scenario.json` holds everything:
+`tools/fixtures/cross-review/scenario.json` holds everything:
 
 - `files.base` and `files.head`: commit the first, then the second, in an empty repository. The base is the first commit.
 - `reviews.claude` and `reviews.codex`: what each reviewer returned in section 2 of the skill. Three findings each.

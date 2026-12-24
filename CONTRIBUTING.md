@@ -61,7 +61,7 @@ claude plugin validate .claude-plugin/marketplace.json --strict
 
 `build.py` removes files from `dist/` that are no longer needed, so do not put other files in `dist/`. CI runs `--check` and the unit tests on Ubuntu, macOS and Windows with Python 3.10 and 3.12, and fails if the outputs were not rebuilt. A second job installs Claude Code on Ubuntu, runs both `validate --strict` commands, and installs the plugin from the local marketplace into a temporary config directory.
 
-The `pr-cross-review` tests use stand-in reviewers, so they show that the scripts fit together, not what a model finds. `docs/pr-cross-review-rehearsal.md` describes how to rehearse the stages that only a host model carries out.
+The `cross-review` tests use stand-in reviewers, so they show that the scripts fit together, not what a model finds. `docs/cross-review-rehearsal.md` describes how to rehearse the stages that only a host model carries out.
 
 ## Behavior evals
 

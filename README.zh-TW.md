@@ -10,7 +10,7 @@
 | `address-review-feedback` | 先對照目前程式碼驗證 review 意見與失敗的 CI，再處理成立的修改；說明不成立、已修正及待釐清的項目。 |
 | `watch-pr-feedback` | 用 `gh` 監看 PR，每有新的 review comments 或 CI 失敗就執行 `address-review-feedback`，直到不再有新意見。 |
 | `audit-repository` | 完整審查 repository，雙重驗證 Bug 並記錄覆蓋率，先討論再修正。 |
-| `pr-cross-review` | 由 Claude 與 Codex 各自獨立審查 PR，再互相反駁對方的發現，只回報站得住腳的問題。 |
+| `cross-review` | 由 Claude 與 Codex 各自獨立審查 PR，再互相反駁對方的發現，只回報站得住腳的問題。 |
 
 ## 需求
 
@@ -19,7 +19,7 @@
 - GitHub 工作流程需要 GitHub 存取：已登入的 [GitHub CLI](https://cli.github.com)（`gh auth login`），或客戶端內可用的 GitHub connector
 - 要開啟或更新 PR 的 repo 需有 push 權限；沒有的話，使用你自己的 fork
 
-不需要額外的 API key。`watch-pr-feedback` 另需 `gh` 與 Python 3（只用標準函式庫）執行監看腳本；hybrid 轉送另需 `cli/gh-webhook` extension 與 repository webhook 權限。缺少 extension 時會使用輪詢備援，只有明確授權才會安裝。`audit-repository` 的覆蓋率腳本使用 Python 3.10 以上版本（只用標準函式庫），沒有 Python 時可改用 Git 手動記錄。Git 無法檢查該 repository 或有目錄無法列出時，這個腳本會直接失敗而不建立清單，避免把不完整的清單回報成覆蓋完成。審查本機 repository 不需要 GitHub 登入或 push 權限。`pr-cross-review` 需要 `gh`，且兩邊的 CLI 都要安裝並登入。從 Claude Code 執行時，另需 Node.js 以及 `pr-review-toolkit` 與 `codex`（`codex@openai-codex`）plugins，有 Python 3.10 以上版本時會用來檢查交叉質詢的答案與計數，並回報 Codex 實際使用的模型；從 Codex 執行時需要 Python 3.10 以上版本，不需要 Claude plugin。
+不需要額外的 API key。`watch-pr-feedback` 另需 `gh` 與 Python 3（只用標準函式庫）執行監看腳本；hybrid 轉送另需 `cli/gh-webhook` extension 與 repository webhook 權限。缺少 extension 時會使用輪詢備援，只有明確授權才會安裝。`audit-repository` 的覆蓋率腳本使用 Python 3.10 以上版本（只用標準函式庫），沒有 Python 時可改用 Git 手動記錄。Git 無法檢查該 repository 或有目錄無法列出時，這個腳本會直接失敗而不建立清單，避免把不完整的清單回報成覆蓋完成。審查本機 repository 不需要 GitHub 登入或 push 權限。`cross-review` 需要 `gh`，且兩邊的 CLI 都要安裝並登入。從 Claude Code 執行時，另需 Node.js 以及 `pr-review-toolkit` 與 `codex`（`codex@openai-codex`）plugins，有 Python 3.10 以上版本時會用來檢查交叉質詢的答案與計數，並回報 Codex 實際使用的模型；從 Codex 執行時需要 Python 3.10 以上版本，不需要 Claude plugin。
 
 ## 安裝
 
@@ -71,7 +71,7 @@ codex plugin marketplace add victorfu/skills --ref v0.1.0
 
 ## 使用
 
-Codex 的 `@` 選單選取 **DevFlow**，再選 **Resolve GitHub Issue**、**Address Review Feedback**、**Watch PR Feedback**、**Audit Repository** 或 **PR Cross Review**。Claude Code 的 plugin 清單顯示 **devflow**。
+Codex 的 `@` 選單選取 **DevFlow**，再選 **Resolve GitHub Issue**、**Address Review Feedback**、**Watch PR Feedback**、**Audit Repository** 或 **Cross Review**。Claude Code 的 plugin 清單顯示 **devflow**。
 
 Skill 只會在你明確叫用時執行；單純貼上 issue 網址不會觸發。
 
@@ -143,12 +143,12 @@ $devflow:watch-pr-feedback https://github.com/OWNER/REPO/pull/123 使用 poll �
 
 ### 用 Claude 與 Codex 交叉審查 PR
 
-從該 PR 所屬 repo 的 checkout 叫用 `pr-cross-review`，提供 PR 編號或網址，可再加上審查重點。沒有指定 PR 時，使用目前分支的 PR。
+從該 PR 所屬 repo 的 checkout 叫用 `cross-review`，提供 PR 編號或網址，可再加上審查重點。沒有指定 PR 時，使用目前分支的 PR。
 
 ```text
-/devflow:pr-cross-review 123
-$devflow:pr-cross-review 123
-/devflow:pr-cross-review https://github.com/OWNER/REPO/pull/123 著重並行處理與錯誤處理
+/devflow:cross-review 123
+$devflow:cross-review 123
+/devflow:cross-review https://github.com/OWNER/REPO/pull/123 著重並行處理與錯誤處理
 ```
 
 Claude 與 Codex 會在與你的 checkout 分開的 worktree 各自審查 PR，看不到對方的發現；接著只有一方提出的發現會交給另一方嘗試反駁，最後由你啟動流程的那個客戶端核對引用的程式碼後裁決。報告會列出該修正的問題、需要你判斷的項目，以及被推翻的發現。

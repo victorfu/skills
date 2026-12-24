@@ -10,7 +10,7 @@ Development workflow skills for [Claude Code](https://code.claude.com) and [Code
 | `address-review-feedback` | Verify review feedback and failing CI against current code before applying justified fixes; explain rejected, already-fixed and blocked concerns. |
 | `watch-pr-feedback` | Watch a PR with `gh` and run `address-review-feedback` on each new batch of review comments or failing CI, until no new feedback arrives. |
 | `audit-repository` | Audit a complete repository for verified bugs, with a coverage ledger and discussion before any fixes. |
-| `pr-cross-review` | Have Claude and Codex review a PR independently, then refute each other's findings, and report what survives. |
+| `cross-review` | Have Claude and Codex review a PR independently, then refute each other's findings, and report what survives. |
 
 ## Requirements
 
@@ -19,7 +19,7 @@ Development workflow skills for [Claude Code](https://code.claude.com) and [Code
 - For GitHub workflows, GitHub access: a signed-in [GitHub CLI](https://cli.github.com) (`gh auth login`), or a GitHub connector available in your client
 - For workflows that open or update PRs, push access to the repo you want to open a PR against; if you don't have it, use your own fork
 
-No extra API keys are required. `watch-pr-feedback` also needs `gh` and Python 3 (standard library only) for its watch helpers; hybrid forwarding also needs the `cli/gh-webhook` extension and repository webhook access. If the extension is missing, the watch uses polling fallback without installing it unless explicitly authorized. `audit-repository` uses Python 3.10+ (standard library only) for its coverage ledger, with manual Git-based accounting as a fallback. The ledger helper refuses to build an inventory when Git cannot inspect the repository or a directory cannot be listed, so a partial listing is never reported as complete coverage. Auditing a local repository needs no GitHub login or push permission. `pr-cross-review` needs `gh` and both CLIs, installed and signed in. From Claude Code it also needs Node.js and the `pr-review-toolkit` and `codex` (`codex@openai-codex`) plugins, and uses Python 3.10+ when present to check the cross-examination and its counts and to report which model Codex ran; from Codex it needs Python 3.10+ but no Claude plugin.
+No extra API keys are required. `watch-pr-feedback` also needs `gh` and Python 3 (standard library only) for its watch helpers; hybrid forwarding also needs the `cli/gh-webhook` extension and repository webhook access. If the extension is missing, the watch uses polling fallback without installing it unless explicitly authorized. `audit-repository` uses Python 3.10+ (standard library only) for its coverage ledger, with manual Git-based accounting as a fallback. The ledger helper refuses to build an inventory when Git cannot inspect the repository or a directory cannot be listed, so a partial listing is never reported as complete coverage. Auditing a local repository needs no GitHub login or push permission. `cross-review` needs `gh` and both CLIs, installed and signed in. From Claude Code it also needs Node.js and the `pr-review-toolkit` and `codex` (`codex@openai-codex`) plugins, and uses Python 3.10+ when present to check the cross-examination and its counts and to report which model Codex ran; from Codex it needs Python 3.10+ but no Claude plugin.
 
 ## Installation
 
@@ -71,7 +71,7 @@ Official sources: [Claude CLI setup](https://code.claude.com/docs/en/setup), [Cl
 
 ## Usage
 
-In Codex, select **DevFlow** with `@`, then choose **Resolve GitHub Issue**, **Address Review Feedback**, **Watch PR Feedback**, **Audit Repository**, or **PR Cross Review**. In Claude Code, the plugin list shows **devflow**.
+In Codex, select **DevFlow** with `@`, then choose **Resolve GitHub Issue**, **Address Review Feedback**, **Watch PR Feedback**, **Audit Repository**, or **Cross Review**. In Claude Code, the plugin list shows **devflow**.
 
 The skill runs only when you invoke it explicitly; pasting an issue URL on its own does not trigger it.
 
@@ -143,12 +143,12 @@ After a round pushes its fixes and replies, it marks as resolved the review thre
 
 ### Cross-reviewing a PR with Claude and Codex
 
-Run `pr-cross-review` from a checkout of the PR's repository, with a PR number or URL and optional focus text. Without a PR it uses the current branch's PR.
+Run `cross-review` from a checkout of the PR's repository, with a PR number or URL and optional focus text. Without a PR it uses the current branch's PR.
 
 ```text
-/devflow:pr-cross-review 123
-$devflow:pr-cross-review 123
-/devflow:pr-cross-review https://github.com/OWNER/REPO/pull/123 focus on concurrency and error handling
+/devflow:cross-review 123
+$devflow:cross-review 123
+/devflow:cross-review https://github.com/OWNER/REPO/pull/123 focus on concurrency and error handling
 ```
 
 Claude and Codex each review the PR, in a worktree separate from your checkout, without seeing the other's findings. Each finding raised by only one side then goes to the other to refute, and the client you started from checks the cited code before making the final call. The report lists what to fix, what needs your decision and which findings were refuted.

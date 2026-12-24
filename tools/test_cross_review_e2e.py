@@ -1,8 +1,8 @@
 """A whole cross review of one small PR, offline, through the scripts that ship.
 
-Both reviewers are stand-ins that answer from tools/fixtures/pr-cross-review/scenario.json, and the
+Both reviewers are stand-ins that answer from tools/fixtures/cross-review/scenario.json, and the
 host's own steps (writing the ledger, the rulings) are taken from the same file, so this proves the
-plumbing between the stages and not what a model would say. docs/pr-cross-review-rehearsal.md walks
+plumbing between the stages and not what a model would say. docs/cross-review-rehearsal.md walks
 the same scenario with a real host.
 """
 from contextlib import redirect_stderr, redirect_stdout
@@ -17,11 +17,11 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / 'skills/pr-cross-review/scripts'
+SCRIPTS = ROOT / 'skills/cross-review/scripts'
 sys.path.insert(0, str(SCRIPTS))
 import claude_review
 
-SCENARIO = json.loads((ROOT / 'tools/fixtures/pr-cross-review/scenario.json').read_text(encoding='utf-8'))
+SCENARIO = json.loads((ROOT / 'tools/fixtures/cross-review/scenario.json').read_text(encoding='utf-8'))
 CLAIM_FIELDS = ['claim', 'failure_scenario', 'id', 'location', 'severity']
 # Nothing that says who raised a claim, or how sure they were, may reach a refuter.
 LEAKS = ('"C1"', '"C3"', '"X1"', '"X2"', '"X3"', '"source"', '"confidence"', '"raw"', '"conflicts"', '"introduced"',
