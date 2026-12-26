@@ -149,7 +149,13 @@ $devflow:watch-pr-feedback https://github.com/OWNER/REPO/pull/123 使用 poll �
 /devflow:cross-review 123
 $devflow:cross-review 123
 /devflow:cross-review https://github.com/OWNER/REPO/pull/123 著重並行處理與錯誤處理
+$devflow:cross-review 29 --deep --output full
+/devflow:cross-review 29 --mode exhaustive --output github
 ```
+
+兩端都接受 `--mode auto|standard|deep|exhaustive` 與 `--output summary|full|blocking|github`。**預設為 auto 與 summary**。一般改動採 Standard，付款契約等重大風險會升為 Deep。Standard 保留兩個模型的獨立審查。Deep（`--deep`）規劃 2–3 個相關專項，明確指定 Exhaustive 時規劃 4–6 個，視實際風險調整。專項可能增加耗時與帳號用量。Claude Code 會沿用可驗證的 toolkit 工作，Codex 則另派獨立的 Codex 專項審查。必要項目缺漏時，即使零發現也不能判定可合併。
+
+full 顯示各審查者的工作，blocking 保留可能阻擋合併的疑慮與缺漏，github 只產生 Markdown 草稿，不會發布。輸出格式不影響審查深度。若重點文字看起來像選項，請在前面加上 `--`。新模式僅經離線模擬，詳見[演練說明](docs/cross-review-rehearsal.md)。
 
 Claude 與 Codex 會在與你的 checkout 分開的 worktree 各自審查 PR，看不到對方的發現；接著只有一方提出的發現會交給另一方嘗試反駁，最後由你啟動流程的那個客戶端核對引用的程式碼後裁決。報告會列出該修正的問題、需要你判斷的項目，以及被推翻的發現。
 

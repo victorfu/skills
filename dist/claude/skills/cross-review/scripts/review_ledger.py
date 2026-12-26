@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Keep the findings, verdicts and counts of one cross review consistent.
 
-  claims   --ledger L --for claude|codex --output F   write the blind claims that side must try to refute
+  claims   --ledger L [--plan P] --for claude|codex --output F   write the blind claims that side must try to refute
   verdicts --claims F --answer A [--answer RETRY]     check a refuter's answer, and its one retry
-  check    --ledger L --head SHA --base SHA           reconcile the ledger before the report
+  check    --ledger L [--plan P] --head SHA --base SHA           reconcile the ledger before the report
            [--range-invalid]                          the PR no longer holds exactly what was reviewed
 
 The ledger is one JSON file in the run's scratchpad, written by the host and never reused
@@ -20,14 +20,17 @@ from pathlib import Path
 import re
 import sys
 
-SIDES = ('claude', 'codex')
-SEVERITIES = ('critical', 'high', 'medium', 'low')
+import review_plan
+from review_plan import SIDES, SEVERITIES, INTRODUCED, COMMIT
+
 VERDICTS = ('CONFIRMED', 'REFUTED', 'UNCERTAIN')
-INTRODUCED = ('yes', 'no', 'unclear')
 CLAIM_FIELDS = ('id', 'severity', 'location', 'claim', 'failure_scenario')
 VERDICT_FIELDS = ('id', 'verdict', 'evidence', 'introduced_by_pr', 'severity')
+# Catch explicit attribution before export. The host still checks prose for indirect clues.
+ATTRIBUTION = re.compile(r'\b(?:reviewer_id|plan_id|lens|confidence|source|model|raw_id)\s*["\x27]?\s*[:=]'
+                         r'|\b(?:claude|codex)\s+(?:reported|found|identified|says)\b'
+                         r'|\b[CX]-(?:general|[1-6])\b', re.I)
 CLAIM_ID = re.compile(r'F-\d{3}')
-COMMIT = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?')
 REFUTATIONS = ('confirmed', 'refuted', 'uncertain', 'no verdict', 'not run')
 FINALS = ('confirmed', 'refuted', 'uncertain')
 SCOPES = ('introduced', 'pre-existing', 'unclear')
@@ -156,19 +159,31 @@ def raised_by(ledger):
     return sides
 
 
+def planned(ledger):
+    markers = {'version', 'plan_id', 'results', 'plan', 'coverage', 'requested_mode', 'effective_mode'}
+    return isinstance(ledger, dict) and (bool(markers.intersection(ledger)) or any(
+        'reviewer_id' in r or 'lens' in r for r in entries(ledger, 'raw')))
+
+
 def blind_claims(ledger, side):
     """The claims that side did not raise itself, with the five fields and nothing else."""
     # A ledger that lost its findings would otherwise read as "nothing to refute".
     for name in ('raw', 'issues'):
         if not isinstance(ledger, dict) or not isinstance(ledger.get(name), list):
             fail(f'The ledger has no "{name}" list; write an empty list when there is none')
+    if any(not isinstance(i, dict) or not isinstance(i.get('id'), str) for i in ledger['issues']):
+        fail('Invalid issue ID')
     raws = raised_by(ledger)
     claims = [{name: issue.get(name) for name in CLAIM_FIELDS} for issue in ledger['issues'] if isinstance(issue, dict)
               and raws.get(issue.get('id')) and all(raw.get('source') != side for raw in raws[issue['id']])]
+    if ledger.get('version') == 2:
+        for claim in claims:
+            if any(ATTRIBUTION.search(str(claim[k])) for k in ('claim', 'failure_scenario')):
+                fail(f'{claim["id"]}: remove reviewer attribution from blind claims')
     return check_claims(claims) if claims else []
 
 
-def reconcile(ledger, head, base, range_valid=True):
+def reconcile(ledger, head, base, range_valid=True, plan=None):
     """Return the problems, the counts and the issue ids that decide the verdict.
 
     range_valid is the host's finding, from section 5 of the skill, that the PR still holds what was reviewed.
@@ -194,11 +209,18 @@ def reconcile(ledger, head, base, range_valid=True):
             said(f'"{name}" must be a list; write an empty list when there is none')
         elif len(found) != len(ledger[name]):
             said(f'"{name}" must be a list of objects')
+    coverage = None
+    if plan is not None or planned(ledger):
+        try:
+            coverage = review_plan.coverage(plan, ledger)
+        except ValueError as error:
+            said(str(error))
     for label, found in (('raw finding', raws), ('issue', issues)):
         names = [entry.get('id') for entry in found]
         for name in sorted({str(name) for name in names if names.count(name) > 1 or not isinstance(name, str)}):
             said(f'The {label} id {name} is missing, not text, or used twice')
-    known = {issue.get('id') for issue in issues}
+    issues = [issue for issue in issues if isinstance(issue.get('id'), str)]
+    known = {issue['id'] for issue in issues}
     for raw in raws:
         name = raw.get('id')
         if raw.get('source') not in SIDES:
@@ -210,12 +232,13 @@ def reconcile(ledger, head, base, range_valid=True):
         mapped, excluded = raw.get('issue'), raw.get('excluded')
         if (mapped is None) == (excluded is None):
             said(f'{name}: give either the "issue" it belongs to or the reason it was "excluded"')
-        elif mapped is not None and mapped not in known:
+        elif mapped is not None and (not isinstance(mapped, str) or mapped not in known):
             said(f'{name}: its issue {mapped} is not in the ledger')
         elif excluded is not None and not has_reason(excluded):
             said(f'{name}: "excluded" gives no reason')
     sides = raised_by(ledger)
     blocking, unsettled = [], []
+    rulings = []
     for issue in issues:
         name = issue.get('id')
         try:
@@ -223,7 +246,7 @@ def reconcile(ledger, head, base, range_valid=True):
         except ValueError as error:
             said(f'{name}: {error}')
         mine = sides.get(name, [])
-        sources = {raw.get('source') for raw in mine}
+        sources = {raw['source'] for raw in mine if raw.get('source') in SIDES}
         if not mine:
             said(f'{name}: no raw finding belongs to it')
         conflicts = issue.get('conflicts', [])
@@ -231,7 +254,7 @@ def reconcile(ledger, head, base, range_valid=True):
             said(f'{name}: "conflicts" must be a list of sentences')
         elif len(sources) > 1 and not conflicts:
             # Both raised it, yet they disagree on what decides the merge: that must not be averaged away.
-            if {'yes', 'no'} <= {raw.get('introduced') for raw in mine}:
+            if {'yes', 'no'} <= {raw['introduced'] for raw in mine if raw.get('introduced') in INTRODUCED}:
                 said(f'{name}: the reviewers disagree on whether the PR introduced it; record that in "conflicts"')
             if len({raw.get('severity') in SEVERITIES[:2] for raw in mine}) > 1:
                 said(f'{name}: the reviewers disagree on whether it is serious enough to block; record that in "conflicts"')
@@ -244,6 +267,7 @@ def reconcile(ledger, head, base, range_valid=True):
         elif status in FINALS and not has_reason(refutation.get('evidence')):
             said(f'{name}: the refutation is "{status}" without evidence')
         final = issue.get('final') if isinstance(issue.get('final'), dict) else {}
+        rulings.append((final, refutation))
         verdict, priority = final.get('verdict'), final.get('severity')
         if verdict not in FINALS:
             said(f'{name}: "final.verdict" must be one of {", ".join(FINALS)}')
@@ -260,11 +284,12 @@ def reconcile(ledger, head, base, range_valid=True):
             unsettled.append(name)
 
     def count(test):
-        return sum(1 for issue in issues if test(issue.get('final') or {}, issue.get('refutation') or {}))
+        return sum(1 for final, refutation in rulings if test(final, refutation))
+
     counts = {side: sum(1 for raw in raws if raw.get('source') == side) for side in SIDES}
     counts.update(
         excluded=sum(1 for raw in raws if raw.get('excluded') is not None), issues=len(issues),
-        overlapping=sum(1 for mine in sides.values() if len({raw.get('source') for raw in mine}) > 1),
+        overlapping=sum(1 for mine in sides.values() if len({raw['source'] for raw in mine if raw.get('source') in SIDES}) > 1),
         confirmed=count(lambda final, _: final.get('verdict') == 'confirmed'),
         refuted=count(lambda final, _: final.get('verdict') == 'refuted'),
         uncertain=count(lambda final, _: final.get('verdict') == 'uncertain'),
@@ -272,12 +297,15 @@ def reconcile(ledger, head, base, range_valid=True):
         no_verdict=count(lambda _, refutation: refutation.get('status') == 'no verdict'))
     if blocking:
         allowed = ['merge after fixes', 'needs a redesign']
-    elif problems or incomplete or unsettled or not range_valid:
+    elif problems or incomplete or unsettled or not range_valid or (coverage and coverage['missing']):
         allowed = ['needs clarification']
     else:
         allowed = ['ready to merge'] if not counts['confirmed'] else ['ready to merge', 'merge after fixes']
-    return {'consistent': not problems, 'problems': problems, 'counts': counts, 'incomplete_reviews': incomplete,
-            'range_valid': range_valid, 'blocking': blocking, 'unsettled': unsettled, 'allowed_verdicts': allowed}
+    report = {'consistent': not problems, 'problems': problems, 'counts': counts, 'incomplete_reviews': incomplete,
+              'range_valid': range_valid, 'blocking': blocking, 'unsettled': unsettled, 'allowed_verdicts': allowed}
+    if coverage:
+        report['coverage'] = coverage
+    return report
 
 
 def main():
@@ -285,6 +313,7 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     sub = commands.add_parser('claims')
     sub.add_argument('--ledger', required=True)
+    sub.add_argument('--plan', help='verify dispatch provenance before exporting planned claims')
     sub.add_argument('--for', dest='side', required=True, choices=SIDES, help='the side that will try to refute')
     sub.add_argument('--output', required=True, help='where to write the claims; not written when there are none')
     sub = commands.add_parser('verdicts')
@@ -294,12 +323,19 @@ def main():
     sub.add_argument('--ledger', required=True)
     sub.add_argument('--head', required=True, help='the commit that was reviewed')
     sub.add_argument('--base', required=True, help='the merge base it was reviewed against')
+    sub.add_argument('--plan', help='required for every new run, including Standard')
+    sub.add_argument('--view', choices=review_plan.OUTPUTS, help='add selected report facts for a planned run')
     sub.add_argument('--range-invalid', action='store_true',
                      help='the head moved, or the PR now holds commits nobody reviewed: rules out "ready to merge"')
     args = parser.parse_args()
     try:
         if args.command == 'claims':
-            claims = blind_claims(load(args.ledger), args.side)
+            ledger = load(args.ledger)
+            if args.plan or planned(ledger):
+                if not args.plan:
+                    fail('Planned claims require the saved --plan')
+                review_plan.coverage(load(args.plan), ledger)
+            claims = blind_claims(ledger, args.side)
             if claims:
                 Path(args.output).write_text(json.dumps(claims, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
             report, code = {'claims': [claim['id'] for claim in claims], 'output': args.output if claims else None}, 0
@@ -320,7 +356,15 @@ def main():
                       'warnings': warnings}
             code = 0 if verdicts else 1
         else:
-            report = reconcile(load(args.ledger), args.head, args.base, not args.range_invalid)
+            ledger = load(args.ledger)
+            plan = load(args.plan) if args.plan else None
+            if args.plan and not isinstance(plan, dict):
+                fail('Invalid plan file')
+            report = reconcile(ledger, args.head, args.base, not args.range_invalid, plan)
+            if args.view and report['consistent']:
+                if not args.plan:
+                    fail('--view requires --plan')
+                report['view'] = review_plan.view(report, ledger, args.view)
             code = 0 if report['consistent'] else 1
     except ValueError as error:
         print(f'FAIL: {error}', file=sys.stderr)

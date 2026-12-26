@@ -24,7 +24,7 @@ import claude_review
 SCENARIO = json.loads((ROOT / 'tools/fixtures/cross-review/scenario.json').read_text(encoding='utf-8'))
 CLAIM_FIELDS = ['claim', 'failure_scenario', 'id', 'location', 'severity']
 # Nothing that says who raised a claim, or how sure they were, may reach a refuter.
-LEAKS = ('"C1"', '"C3"', '"X1"', '"X2"', '"X3"', '"source"', '"confidence"', '"raw"', '"conflicts"', '"introduced"',
+LEAKS = ('"reviewer_id"', '"lens"', '"plan_id"', '"assignments"', '"C1"', '"C3"', '"X1"', '"X2"', '"X3"', '"source"', '"confidence"', '"raw"', '"conflicts"', '"introduced"',
          'claude-x', 'gpt-x', 'Two statements on one line', 'the caller is inferred', 'this function is not new')
 THREAD = '01a29870-0d9d-7531-a722-808afd2979a1'
 
@@ -99,12 +99,12 @@ class CrossReviewEndToEnd(unittest.TestCase):
         """The host's step: every raw finding numbered, merged by root cause or excluded with a reason."""
         return self.write('ledger.json', {'head': self.head, 'base': self.base, **SCENARIO['ledger']})
 
-    def blind_claims(self, ledger):
+    def blind_claims(self, ledger, *options):
         """Write both claims files; return their paths by the side that must refute them."""
         paths = {}
         for side in ('claude', 'codex'):
             paths[side] = str(self.scratch / f'claims-for-{side}.json')
-            code, report = self.ledger('claims', '--ledger', ledger, '--for', side, '--output', paths[side])
+            code, report = self.ledger('claims', '--ledger', ledger, '--for', side, '--output', paths[side], *options)
             self.assertEqual((code, report['claims']), (0, SCENARIO['expected'][f'claims_for_{side}']))
             claims = json.loads(Path(paths[side]).read_text(encoding='utf-8'))
             self.assertTrue(all(sorted(claim) == CLAIM_FIELDS for claim in claims))
@@ -133,6 +133,73 @@ class CrossReviewEndToEnd(unittest.TestCase):
         self.assertEqual((code, report['consistent']), (1, False))
         self.assertIn('C3', report['problems'][0])
         self.assertNotIn('ready to merge', report['allowed_verdicts'])
+
+    def test_planned_runs(self):
+        """Run the shipped CLIs, adapting the existing two providers' fixture findings at the host boundary."""
+        script = str(SCRIPTS / 'review_plan.py')
+
+        def planner(*args, success=True):
+            done = subprocess.run([sys.executable, script, *args], capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(done.returncode == 0, success, done.stderr)
+            if success:
+                return json.loads(done.stdout)
+
+        for host in ('codex', 'claude'):
+            for mode in ('standard', 'deep'):
+                with self.subTest(host=host, mode=mode):
+                    path = str(self.scratch / f'{host}-{mode}.json')
+                    tokens = self.write('args.json', ['29', '--mode', mode, '退款 契約'])
+                    self.assertEqual(planner('parse', '--args', tokens)['focus'], ['退款 契約'])
+                    lenses = [dict(lens=name, required=True, trigger='New checkout', scope=['checkout.py'],
+                                   criterion='Compare discount callers') for name in ('tests', 'compatibility')]
+                    spec = dict(head=self.head, base=self.base, host=host, reason='New payments caller',
+                                risks=['payments'], lenses=lenses if mode == 'deep' else [])
+                    freeze = ('freeze', '--args', tokens, '--spec', self.write('spec.json', spec), '--plan', path)
+                    saved = planner(*freeze)
+                    planner(*freeze, success=False)  # Cannot overwrite the pre-run plan.
+                    results = []
+                    for task in saved['plan']['assignments']:
+                        side = task['source']
+                        findings = []
+                        if task['route'] == 'general':
+                            for n, f in enumerate(SCENARIO['reviews'][side]['findings'], 1):
+                                raw = next(r for r in SCENARIO['ledger']['raw'] if r['id'] == task['id'][0] + str(n))
+                                findings.append(dict(key=str(n), severity=f['severity'], confidence=f.get('confidence', 'medium'),
+                                                     introduced=raw.get('introduced', 'unclear')))
+                        results.append(dict(reviewer_id=task['id'], plan_id=saved['plan_id'], source=side,
+                                            head=self.head, base=self.base, status='complete', findings=findings,
+                                            checked={s: 'Checked checkout.py:6 against shop.py:2' for s in task['scope']},
+                                            not_checked=[], test_gaps=[], residual_risks=[]))
+
+                    def seed():
+                        return planner('seed', '--plan', path, '--results', self.write('results.json', results[::-1]))
+
+                    data = seed()
+                    for raw, original in zip(data['raw'], SCENARIO['ledger']['raw']):
+                        self.assertEqual(raw['id'], original['id'])
+                        raw.update({k: original[k] for k in ('issue', 'excluded') if k in original})
+                    data['issues'] = [dict(i, **SCENARIO['rulings'][i['id']]) for i in SCENARIO['ledger']['issues']]
+                    ledger = self.write('planned.json', data)
+                    self.blind_claims(ledger, '--plan', path)
+                    args = ['check', '--ledger', ledger, '--head', self.head, '--base', self.base, '--plan', path]
+                    code, report = self.ledger(*args, '--view', 'full')
+                    self.assertEqual(code, 0, report)
+                    self.assertEqual(report['counts'], SCENARIO['expected']['check']['counts'])
+                    self.assertEqual(report['view']['completed'], len(results))
+                    if mode == 'deep':
+                        for r in results:
+                            r['findings'] = []
+                        results[2].update(status='failed', reason='Unverified toolkit aspect or unavailable agent')
+                        self.write('planned.json', seed())
+                        code, report = self.ledger(*args, '--view', 'blocking')
+                        self.assertEqual(code, 0, report)
+                        self.assertEqual(report['view']['allowed_verdicts'], ['needs clarification'])
+                        self.assertEqual(report['view']['missing'][0]['id'], results[2]['reviewer_id'])
+                        results.append(dict(results[2], attempt=2, status='complete'))
+                        self.write('planned.json', seed())
+                        self.assertEqual(self.ledger(*args)[1]['allowed_verdicts'], ['ready to merge'])
+                        self.assertEqual(self.ledger(*args, '--range-invalid')[1]['allowed_verdicts'], ['needs clarification'])
+                        self.assertEqual(self.ledger(*args[:-2])[0], 1)
 
     def test_codex_host(self):
         answers = SCENARIO['answers']

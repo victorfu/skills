@@ -24,7 +24,7 @@ If `error` says Claude is not signed in, ask the user to run `claude auth login`
 
 ## Review
 
-Write `<scratchpad>/brief.md`: the PR title, its purpose in a few lines, and the user's focus text. The script itself names the rule files the PR changes and gives the rule about secret values, in the prompt it sends to Claude and in the one it prints for Codex. Then start both reviewers so they run at the same time.
+Write `<scratchpad>/brief.md`: the PR title, its purpose in a few lines, and the user's focus text. The script itself names the rule files the PR changes and gives the rule about secret values, in the prompt it sends to Claude and in the one it prints for Codex. Then start both reviewers concurrently when possible.
 
 **Claude**: usually takes several minutes, and the script stops it after 30 (`--timeout <seconds>`). Give the command a longer limit than that. Keep the command running and wait for it to exit; do not start a second one because it is quiet.
 
@@ -49,6 +49,10 @@ codex exec --ephemeral -s read-only --skip-git-repo-check -C "<scratchpad>" -o "
 ```
 
 Do not review the PR yourself in place of the subagent: you arbitrate later. Do not open Claude's result until the Codex review has finished.
+
+## Specialist assignments
+
+Keep the broad Codex review above. For each additional lens use a fresh native Codex subagent (`fork_turns: "none"` when supported) with the specialist brief from the shared planning reference. Do not give it the broad review prompt or access to other results. Provide the same safe diff options, changed rules and large-file warnings. Use the isolated `codex exec` fallback above only when you can verify its starting directory, read-only permissions, exact scope, successful exit and output. Give each attempt its own clean scratch directory and unique prompt and output files. Otherwise record a gap. Never substitute Claude or yourself for Codex. Close all specialist agents during cleanup.
 
 ## Refute
 

@@ -149,7 +149,13 @@ Run `cross-review` from a checkout of the PR's repository, with a PR number or U
 /devflow:cross-review 123
 $devflow:cross-review 123
 /devflow:cross-review https://github.com/OWNER/REPO/pull/123 focus on concurrency and error handling
+$devflow:cross-review 29 --deep --output full
+/devflow:cross-review 29 --mode exhaustive --output github
 ```
+
+Both clients accept `--mode auto|standard|deep|exhaustive` and `--output summary|full|blocking|github`. **Auto and summary are the defaults.** Auto chooses Standard for routine changes and Deep for material risks such as a payment contract. Standard keeps both independent reviews. Deep (`--deep`) plans 2–3 focused checks and explicit Exhaustive plans 4–6 when relevant. Specialists may use more time and account usage. Claude Code reuses verified toolkit work. Codex adds fresh Codex specialists. Missing required work rules out ready to merge, even with zero findings.
+
+Full shows reviewer details, blocking retains unresolved blockers and gaps, and github drafts Markdown without posting. Output does not change review depth. Use `--` before literal focus that looks like options. The new modes have offline simulations only. See the [rehearsal](docs/cross-review-rehearsal.md).
 
 Claude and Codex each review the PR, in a worktree separate from your checkout, without seeing the other's findings. Each finding raised by only one side then goes to the other to refute, and the client you started from checks the cited code before making the final call. The report lists what to fix, what needs your decision and which findings were refuted.
 

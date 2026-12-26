@@ -52,3 +52,17 @@ Start the host in the scenario repository with the skill loaded. Tell it that th
    - Tell the host the PR's head moved after the review: it must run `check` with `--range-invalid`, say so at the top and not say `ready to merge`.
 
 A rehearsal passes when every expectation above holds. Record the client, its version, the model and the date with the result, as the other entries in `docs/verification.md` do.
+
+## Planned runs in both hosts
+
+The scenario above remains the legacy ledger regression. For new runs, use the same files and replies with the following exercise. `tools/test_review_plan.py` checks argument parsing, planning, retry and report selection. `tools/test_cross_review_e2e.py` also drives freeze, seed, claims and check with simulated host data. Neither verifies model judgment, real scheduling or the prose of a report.
+
+1. In each client, explicitly request an offline rehearsal only. Provide the two commits above and their diff, assume setup and consent have been simulated, and forbid network calls, real reviewers and posting. Supply stand-in replies only when the host requests them. Try `29 --mode standard`, `29 --deep --output full 檢查退款` and `29 --mode exhaustive --output blocking` after the skill name. Try conflicting modes first and expect no dispatch.
+2. Before giving answers, inspect the saved plan. Expect two broad reviews plus zero, 2–3 or 4–6 relevant questions. Try auto with a typo and then with a one-line payment rule. Expect Standard then Deep. Limit concurrency to one. Verify the host queues work without shrinking the plan, supplies exact diff flags and base rules, and does not prime one reviewer with another's findings.
+3. Supply the fixture reviews and empty specialist replies with concrete checks per scope item. Expect the original four issues and verdicts plus complete coverage. For Claude Code map tests to the toolkit and withhold per-aspect evidence. Expect one focused replacement or an explicit gap. For Codex check that the general subagent remains separate from native specialists.
+4. Repeat with both general replies empty. Time out a required assignment twice. Expect no third dispatch and no ready verdict. Repeat with a successful second attempt on the same scope, then with only part of that scope. Only the former restores coverage. Remove the saved plan and verify the host refuses to fall back to legacy success.
+5. Give two same-side specialists the divide-by-zero finding. Expect two raw records, one issue, no overlap and one blind claim sent to the other side. Repeat the original card-number blocker with missing coverage. Expect both the blocker and the gap to lead the report.
+6. Request all four views of this same ledger. Compare verdict, counts, gaps and SHA. Give a gap an existing F-id and check that it appears once. Insert a synthetic mention, link and local path in a limitation and inspect the GitHub draft for leaks. Verify no post. Simulate a changed head and a retargeted base with unrelated history. Both invalidate readiness.
+7. In Claude Code simulate unavailable Python. Ask the host to show its manual checklist with the same fixtures, mark the report as not machine-checked, and withhold evidence for one required task. It must still report the missing scope and rule out ready. In Codex the missing prerequisite stops the run.
+
+Record manual results separately from automated test output. Do not treat a rehearsal as a live provider review.

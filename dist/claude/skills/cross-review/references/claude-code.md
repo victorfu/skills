@@ -22,7 +22,7 @@ Codex runs inside the worktree here, so two things in it can run programs on the
 
 ## Review
 
-Write `<scratchpad>/brief.md` with the Write tool: a first line `PR title: <title>`, the PR's purpose in a few lines, and the user's focus text. Add the diff command from section 1 of the skill, saying that any diff Codex runs itself must keep its options. Name every rule file the PR changes, saying that the version before the PR is the one that counts, and add the skill's rule about secret values. Name every submodule the PR changes: the plugin's own diff leaves those out when the PR's `.gitmodules` says to ignore them. Start Codex first, so both run at the same time.
+Write `<scratchpad>/brief.md` with the Write tool: a first line `PR title: <title>`, the PR's purpose in a few lines, and the user's focus text. Add the diff command from section 1 of the skill, saying that any diff Codex runs itself must keep its options. Name every rule file the PR changes, saying that the version before the PR is the one that counts, and add the skill's rule about secret values. Name every submodule the PR changes: the plugin's own diff leaves those out when the PR's `.gitmodules` says to ignore them. Start Codex first and run both concurrently when possible.
 
 **Codex**: Bash with `run_in_background: true`. Pass the brief exactly like this: the shell does not evaluate what `$(cat ...)` returns, and after `--` the script does not read it as options.
 
@@ -55,6 +55,12 @@ python3 "<skill-dir>/scripts/codex_settings.py" "<scratchpad>/codex-review.json"
 It prints `model`, `effort` and `sandbox` as the Codex client applied them. If `sandbox` is anything but `read-only`, say so in the report: that run could have changed files. If the command fails or Python is missing, write "not reported"; never fill in a model from memory.
 
 Skip the aspects the diff does not touch.
+
+## Specialist assignments
+
+During planning map equivalent specialist questions to the toolkit's canonical lens names `code`, `tests`, `errors`, `types`, `comments` only when scope and criterion match. Keep the toolkit and Codex general reviews. Count a mapped lens only with observable work evidence. Do not assume per-agent output or new plugin arguments. Attribute each toolkit finding once, to the mapped row when traceable or the Claude general row otherwise. An aggregate success cannot establish a specialist's coverage.
+
+Dispatch each remaining lens to a fresh read-only Claude Agent with the shared specialist brief. If a mapped aspect is unverifiable, record the gap and use at most one such Agent as its replacement with the original ID and scope. Do not repeat the entire toolkit. Clean up all background jobs and agents you started. Without Python use the shared manual checklist throughout.
 
 ## Refute
 

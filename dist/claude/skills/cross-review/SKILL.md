@@ -1,7 +1,7 @@
 ---
 disable-model-invocation: true
 name: cross-review
-description: Review a pull request with two independent reviewers (Claude and Codex), have each side try to refute the other's findings, and report only what survives. Works from Claude Code or Codex; both must be installed and signed in.
+description: Review a pull request with two independent reviewers (Claude and Codex), have each side try to refute the other's findings, and report verified findings, coverage and test gaps at the requested depth. Works from Claude Code or Codex; both must be installed and signed in.
 ---
 
 # Cross Review
@@ -10,7 +10,7 @@ Two reviewers work independently, then each side's findings are attacked by the 
 
 ## Scope and requirements
 
-- Run only on explicit invocation. Input: a PR number or URL, then optional focus text. With no PR given, use the current branch's PR (`gh pr view`); if there is none, ask which PR.
+- Run only on explicit invocation. Before any paid work follow [planning and accounting](references/planning.md) to parse the user's optional PR number or URL, focus, `--mode auto|standard|deep|exhaustive` (`--deep` for Deep) and `--output summary|full|blocking|github`. With no PR given, use the current branch's PR (`gh pr view`); if there is none, ask which PR.
 - **Both reviewers are required.** How to run them depends on the client you are running in; read the matching reference before section 1 and use its Check, Review, Refute and Clean up parts where the sections below say so:
   - Claude Code: [references/claude-code.md](references/claude-code.md)
   - Codex: [references/codex.md](references/codex.md)
@@ -56,13 +56,15 @@ Two reviewers work independently, then each side's findings are attacked by the 
 
 ## 2. Two independent reviews
 
-Follow the reference's Review part. Both reviewers run at the same time, on the same worktree and `<BASE_SHA>`, with the PR's title, purpose and the user's focus text, and each knows nothing about the other's findings. Wait for both to finish. If both succeed and neither has a finding, skip sections 3 and 4: write the ledger with empty `raw` and `issues` and go to the report, with no further reviewer run. If one fails, retry it once; if it fails again, report that and ask whether to go on with one side. With one side only, nothing can be cross-examined: every issue has the refutation `no verdict`. A failed or incomplete run is never a review without findings: go by the failure signs in the reference, and do not fill in the missing answer yourself.
+After Check and any required consent, **freeze the plan** using [planning and accounting](references/planning.md). Follow its dispatch and collection rules and the matching host's Review instructions. Keep both broad reviews independent on the same worktree, head and merge base, with the same title, purpose and focus. Run concurrently where possible, queue otherwise. Specialists supplement both reviews. All restrictions in this skill apply to them too.
+
+If a broad review fails, retry it once. If it fails again, report that and ask whether to go on with one side. With one side only, every issue has refutation `no verdict`. Never fill in a missing review. Wait for every assignment or record its failure, then seed the ledger. Even if both general reviews are empty, process all specialist findings. Only an empty combined issue list skips refutation and arbitration. Always perform the final range, coverage and ledger checks.
 
 ## 3. Cross-examination
 
 ### The ledger
 
-Every finding is tracked in `<scratchpad>/ledger.json` from here to the report, so that none is lost, counted twice or reported without a ruling. Write it for this run only, and keep it short: no secret values, no conversation text.
+Every finding is tracked in `<scratchpad>/ledger.json` from here to the report, so that none is lost, counted twice or reported without a ruling. Keep secret values and conversation text out. Start with the seeded ledger, preserving its version, plan_id, results and raw provenance (reviewer_id, lens, key). This legacy example illustrates the shared mapping and ruling fields only:
 
 ```json
 {
@@ -81,7 +83,7 @@ Every finding is tracked in `<scratchpad>/ledger.json` from here to the report, 
 }
 ```
 
-1. Give every finding a raw id before anything is merged or dropped: `C1`, `C2`, ... for Claude's and `X1`, ... for Codex's, in the order they came. `reviews` is `failed` for a side that did not finish. `raw` and `issues` are always there: an empty list when there is nothing, never left out, because a ledger without them does not reconcile. `introduced` is that reviewer's view (`yes` / `no` / `unclear`) of whether the PR introduced the problem. Use `medium` when a reviewer gave no confidence (`high`: it read every step from trigger to wrong result; `medium`: one step is inferred; `low`: plausible, not confirmed).
+1. Give every finding a raw id before anything is merged or dropped: `C1`, `C2`, ... for Claude's and `X1`, ... for Codex's, in the stable order from the seed. Never discard low-confidence findings. `reviews` is `failed` for a side that did not finish. `raw` and `issues` are always there: an empty list when there is nothing, never left out, because a ledger without them does not reconcile. `introduced` is that reviewer's view (`yes` / `no` / `unclear`) of whether the PR introduced the problem. Use `medium` when a reviewer gave no confidence (`high`: it read every step from trigger to wrong result; `medium`: one step is inferred; `low`: plausible, not confirmed).
 2. Every raw finding then gets either the `issue` it belongs to or the reason it was `excluded`. The only exclusion is a style preference with no project rule behind it.
 3. An issue (`F-001`, `F-002`, ...) is one root cause. Merge raw findings that share the root cause, whoever raised them; two different defects on the same line stay two issues. A wrong or missing location never drops a finding: find where it belongs.
 4. When both reviewers raised an issue, compare what they say. If they disagree on whether the code can be reached, on the result, on whether the PR introduced it, or on whether it is serious enough to block the merge, write each side's statement into `conflicts` and settle it yourself in section 4. If they are in fact describing different root causes, split the issue. This needs no further reviewer run.
@@ -90,10 +92,10 @@ Every finding is tracked in `<scratchpad>/ledger.json` from here to the report, 
 
 ### Blind claims
 
-Each issue goes to the side that did **not** raise it. Issues raised by both skip this step (`"refutation": {"status": "not run"}`) but are still checked in section 4. A refuter sees exactly five fields per claim, `id`, `severity`, `location`, `claim` and `failure_scenario`, and nothing else from the ledger: not who raised it, not the raw ids, the confidence, a model name or the other side's wording. Write `claim` and `failure_scenario` in your own neutral words. Let the helper write the claims, once per side that has some to refute:
+Each issue goes to the side that did **not** raise it. Issues raised by both skip this step (`"refutation": {"status": "not run"}`) but are still checked in section 4. A refuter sees exactly five fields per claim, `id`, `severity`, `location`, `claim` and `failure_scenario`, and nothing else from the ledger: not who raised it, not the raw ids, the confidence, a model name or the other side's wording. Write `claim` and `failure_scenario` in your own neutral words. Inspect all five fields for indirect attribution, including lens, reviewer_id, plan details and model or raw identifiers. Never pass the ledger to a refuter. Three specialists on one side finding one root cause produce three raw entries, one claim for the other side and zero cross-model overlap. Let the helper write the claims, once per side that has some to refute:
 
 ```bash
-python3 "<skill-dir>/scripts/review_ledger.py" claims --ledger "<scratchpad>/ledger.json" --for codex --output "<scratchpad>/claims-for-codex.json"
+python3 "<skill-dir>/scripts/review_ledger.py" claims --ledger "<scratchpad>/ledger.json" --plan "<scratchpad>/plan.json" --for codex --output "<scratchpad>/claims-for-codex.json"
 ```
 
 `--for codex` gives the claims Codex must try to refute, which are the ones only Claude raised. If Python is not available (Claude Code only), write the same list by hand, with those five fields and no others.
@@ -165,18 +167,29 @@ If the base branch's name or commit changed, work out the merge base again (`git
 Then reconcile the ledger, with the head and merge base that were reviewed:
 
 ```bash
-python3 "<skill-dir>/scripts/review_ledger.py" check --ledger "<scratchpad>/ledger.json" --head <headRefOid> --base <BASE_SHA>
+python3 "<skill-dir>/scripts/review_ledger.py" check --ledger "<scratchpad>/ledger.json" --plan "<scratchpad>/plan.json" --head <headRefOid> --base <BASE_SHA> --view <output>
 ```
 
 If the reviewed range is no longer valid (the head changed, or the PR now holds commits that nobody reviewed), add `--range-invalid`: the helper then leaves out "ready to merge", so its answer and yours cannot differ.
+
+Use the parsed output name for `<output>`. Always supply the original plan, even for Standard and zero findings. An unversioned check without a plan is for historical ledgers only. Check `coverage.completed` against `coverage.required`, name `missing` assignments and reasons, and disclose `optional_missing` as residual risk. Missing required work prevents ready to merge even when the ledger is consistent. If validation fails, still report known blockers and gaps.
 
 It checks that every raw finding is in one issue or excluded with a reason, that every issue has one refutation record and one final ruling, and that disagreements between the reviewers are recorded. If `consistent` is false, fix the ledger where the problem is a slip of yours and run it again. What cannot be fixed makes the review incomplete: name the affected ids in the report. Take the **Counts** line from `counts`, not from memory. Without Python (Claude Code only), make the same checks by hand and say so.
 
 **Verdict.** `allowed_verdicts` gives the choices the ledger supports; choose among them. You may always be stricter than the helper, never more lenient: if you know of a reason against "ready to merge" that it was not told, that reason wins.
 
 - **merge after fixes** or **needs a redesign** — at least one confirmed `must fix` problem that the PR introduced (`blocking`). This comes first; still list everything that is unsettled.
-- **needs clarification** — nothing confirmed blocks, but the review cannot say the PR is sound: a `must fix`-level issue is still `uncertain`, or is confirmed while it is `unclear` whether the PR introduced it (`unsettled`), a reviewer did not finish (`incomplete_reviews`), the ledger does not reconcile, or the reviewed range is no longer valid (`range_valid` is false). Say what is missing and who can supply it. An unsettled issue of lower severity is reported but does not force this verdict.
+- **needs clarification** — nothing confirmed blocks, but the review cannot say the PR is sound: a `must fix`-level issue is still `uncertain`, or is confirmed while it is `unclear` whether the PR introduced it (`unsettled`), a general review failed (`incomplete_reviews`), required coverage is missing, the ledger does not reconcile, or the reviewed range is no longer valid (`range_valid` is false). Say what is missing and who can supply it. An unsettled issue of lower severity is reported but does not force this verdict.
 - **ready to merge** — none of the above.
+
+Choose the verdict once, before formatting. Use the same SHA, models and efforts, requested/effective mode and rationale, reduction if any, required coverage, raw counts by model, unique issues, cross-model overlap and ruling counts in every format. The helper's `view` selects facts for writing, never the final prose. Do not paste its private JSON. Formatting cannot change dispatch, costs, arbitration or verdict.
+
+- **summary** (default) leads with verdict, blockers and required gaps. Condense other confirmed issues, unresolved decisions, existing problems and refutations using the outline below.
+- **full** adds each reviewer's scope, status, concise evidence, findings summary, retry and exclusion reasons. Keep internal reasoning, conversations and raw records private.
+- **blocking** focuses on confirmed introduced must-fixes. Include potentially blocking unresolved issues, critical test gaps, required omissions, invalid range and serious limitations even if there are no known blockers.
+- **github** writes a pasteable Markdown draft only. Start from the allowlisted facts in `view`, describe omissions by scope without internal dispatch details and independently summarize verified evidence. Apply all posting safeguards in section 6 now. Remove mentions, links, images, HTML, sensitive material and absolute local paths. Never post automatically.
+
+Include distinct **Test Gaps** (scenario and expected outcome, reference an existing F-id once) and **Residual Risk** (unread files, unrun tests, CI state, platform differences, optional gaps and partial work). Unrun tests alone do not establish a defect.
 
 Write in the conversation, in the user's language, and translate the headings below to match. If the invocation is only a PR reference, use the language of the earlier conversation or the client's configured language. Leave out empty sections. Do not paste the ledger; offer its path if the user wants the detail.
 
@@ -184,6 +197,8 @@ Write in the conversation, in the user's language, and translate the headings be
 # PR #<number> <title>
 
 **Verdict**: ready to merge / merge after fixes / needs a redesign / needs clarification — <one-sentence reason>
+**Required gaps**: <missing work and why>
+**Mode**: <requested → effective and why> · <completed/required>
 **Reviewed**: `<headRefOid>` against `<BASE_SHA>`
 **Reviewers**: Claude <model, effort> · Codex <model, effort>
 
@@ -209,7 +224,7 @@ Write in the conversation, in the user's language, and translate the headings be
 
 - <claim> (<source>) — <file:line that refutes it>
 
-**Counts**: Claude N, Codex N, overlapping N → confirmed N, refuted N, unsettled N, no verdict N; N style remarks excluded
+**Counts**: Claude N, Codex N, unique issues N, overlapping N → confirmed N, refuted N, unsettled N, no verdict N; N style remarks excluded
 ```
 
 In **Reviewers**, give the model and effort each reviewer reported or was started with, as the reference says where to find them; write "not reported" for the rest and never guess. A reviewer on a small model or a low effort finds far less, and nothing else in the report shows it.
