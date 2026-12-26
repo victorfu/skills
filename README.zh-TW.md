@@ -10,6 +10,7 @@
 | `address-review-feedback` | 先對照目前程式碼驗證 review 意見與失敗的 CI，再處理成立的修改；說明不成立、已修正及待釐清的項目。 |
 | `watch-pr-feedback` | 用 `gh` 監看 PR，每有新的 review comments 或 CI 失敗就執行 `address-review-feedback`，直到不再有新意見。 |
 | `audit-repository` | 完整審查 repository，雙重驗證 Bug 並記錄覆蓋率，先討論再修正。 |
+| `cross-review` | 由 Claude 與 Codex 各自獨立審查 PR，再互相反駁對方的發現，只回報站得住腳的問題。 |
 
 ## 需求
 
@@ -18,7 +19,7 @@
 - GitHub 工作流程需要 GitHub 存取：已登入的 [GitHub CLI](https://cli.github.com)（`gh auth login`），或客戶端內可用的 GitHub connector
 - 要開啟或更新 PR 的 repo 需有 push 權限；沒有的話，使用你自己的 fork
 
-不需要額外的 API key。`watch-pr-feedback` 另需 `gh` 與 Python 3（只用標準函式庫）執行監看腳本；hybrid 轉送另需 `cli/gh-webhook` extension 與 repository webhook 權限。缺少 extension 時會使用輪詢備援，只有明確授權才會安裝。`audit-repository` 的覆蓋率腳本使用 Python 3.10 以上版本（只用標準函式庫），沒有 Python 時可改用 Git 手動記錄。Git 無法檢查該 repository 或有目錄無法列出時，這個腳本會直接失敗而不建立清單，避免把不完整的清單回報成覆蓋完成。審查本機 repository 不需要 GitHub 登入或 push 權限。
+不需要額外的 API key。`watch-pr-feedback` 另需 `gh` 與 Python 3（只用標準函式庫）執行監看腳本；hybrid 轉送另需 `cli/gh-webhook` extension 與 repository webhook 權限。缺少 extension 時會使用輪詢備援，只有明確授權才會安裝。`audit-repository` 的覆蓋率腳本使用 Python 3.10 以上版本（只用標準函式庫），沒有 Python 時可改用 Git 手動記錄。Git 無法檢查該 repository 或有目錄無法列出時，這個腳本會直接失敗而不建立清單，避免把不完整的清單回報成覆蓋完成。審查本機 repository 不需要 GitHub 登入或 push 權限。`cross-review` 需要 `gh`，且兩邊的 CLI 都要安裝並登入。從 Claude Code 執行時，另需 Node.js 以及 `pr-review-toolkit` 與 `codex`（`codex@openai-codex`）plugins，有 Python 3.10 以上版本時會用來檢查交叉質詢的答案與計數，並回報 Codex 實際使用的模型；從 Codex 執行時需要 Python 3.10 以上版本，不需要 Claude plugin。
 
 ## 安裝
 
@@ -70,7 +71,7 @@ codex plugin marketplace add victorfu/skills --ref v0.1.0
 
 ## 使用
 
-Codex 的 `@` 選單選取 **DevFlow**，再選 **Resolve GitHub Issue**、**Address Review Feedback**、**Watch PR Feedback** 或 **Audit Repository**。Claude Code 的 plugin 清單顯示 **devflow**。
+Codex 的 `@` 選單選取 **DevFlow**，再選 **Resolve GitHub Issue**、**Address Review Feedback**、**Watch PR Feedback**、**Audit Repository** 或 **Cross Review**。Claude Code 的 plugin 清單顯示 **devflow**。
 
 Skill 只會在你明確叫用時執行；單純貼上 issue 網址不會觸發。
 
@@ -139,6 +140,33 @@ $devflow:watch-pr-feedback https://github.com/OWNER/REPO/pull/123 使用 poll �
 你用自己 `gh` 帳號留的意見也會觸發新一輪，所以可以用同一個帳號 review 自己的 PR。workflow 發出的回覆帶有隱藏標記 `<!-- devflow:agent-reply -->` 並會被略過，不會再觸發新一輪；若要沿用舊行為，可要求它完全忽略你的帳號。你指定的限制會套用到每一輪。
 
 每一輪 push 修正並回覆之後，它會把該輪確實修掉（或查證已修正）的 review threads 標為 resolved；被駁回、需要釐清或受阻的 threads 會留給 reviewer。遇到合併衝突時，它會用一般的 merge commit 把 base 分支合併進 PR 分支並 push，但只在兩邊意圖都清楚、且 build 與測試通過時才這麼做；否則會中止合併、讓分支保持原狀，並停下來請你決定。對失敗的 GitHub Actions 檢查，它會先讀取失敗步驟的 log 結尾再診斷。叫用時說「不要 resolve threads」或「不要合併 base」即可關閉對應行為。它不會 merge PR、rebase、force push 或重新執行 CI。輪詢腳本已對實際已合併的 PR 及模擬事件測試。Hybrid 排程與復原、衝突事件、CI log 腳本與 resolve thread 腳本都有離線測試；這些測試不代表已驗證實際 webhook 轉送或完整的 agent 監看流程。
+
+### 用 Claude 與 Codex 交叉審查 PR
+
+從該 PR 所屬 repo 的 checkout 叫用 `cross-review`，提供 PR 編號或網址，可再加上審查重點。沒有指定 PR 時，使用目前分支的 PR。
+
+```text
+/devflow:cross-review 123
+$devflow:cross-review 123
+/devflow:cross-review https://github.com/OWNER/REPO/pull/123 著重並行處理與錯誤處理
+$devflow:cross-review 29 --deep --output full
+/devflow:cross-review 29 --mode exhaustive --output github
+```
+
+兩端都接受 `--mode auto|standard|deep|exhaustive` 與 `--output summary|full|blocking|github`。**預設為 auto 與 summary**。一般改動採 Standard，付款契約等重大風險會升為 Deep。Standard 保留兩個模型的獨立審查。Deep（`--deep`）規劃 2–3 個相關專項，明確指定 Exhaustive 時規劃 4–6 個，視實際風險調整。專項可能增加耗時與帳號用量。Claude Code 會沿用可驗證的 toolkit 工作，Codex 則另派獨立的 Codex 專項審查。必要項目缺漏時，即使零發現也不能判定可合併。
+
+full 顯示各審查者的工作，blocking 保留可能阻擋合併的疑慮與缺漏，github 只產生 Markdown 草稿，不會發布。輸出格式不影響審查深度。若重點文字看起來像選項，請在前面加上 `--`。新模式僅經離線模擬，詳見[演練說明](docs/cross-review-rehearsal.md)。
+
+Claude 與 Codex 會在與你的 checkout 分開的 worktree 各自審查 PR，看不到對方的發現；接著只有一方提出的發現會交給另一方嘗試反駁，最後由你啟動流程的那個客戶端核對引用的程式碼後裁決。報告會列出該修正的問題、需要你判斷的項目，以及被推翻的發現。
+
+| 從哪裡啟動 | Claude 的審查 | Codex 的審查 |
+| --- | --- | --- |
+| Claude Code | `pr-review-toolkit` | `codex` plugin 的 adversarial review |
+| Codex | 內附的 `claude_review.py`，以 `claude -p` 執行，只能讀取與搜尋檔案 | 全新的 subagent |
+
+PR 的程式碼會同時送到 Anthropic 與 OpenAI，並使用兩邊帳號的額度。Codex 的 sandbox 會擋住 Claude 的網路，因此這支腳本需要你核准在 sandbox 外執行。Codex 會先問你是否同意把程式碼送到 Anthropic；想省略這一步，可以在叫用時直接說明，例如「可以把這個 PR 的程式碼送到 Anthropic 給 Claude 審查」。
+
+它不會修改程式碼、commit、push 或在 GitHub 留言；除非你要求，也不會執行 PR 的程式碼或測試。審查後會詢問是否要發布或修正，你同意才會執行。任一方未安裝或未登入時會直接停止，不會只用一方繼續。腳本有離線測試，`setup` 與 `refute` 也已在 Windows 上用真的 Claude CLI 試過。已在 Windows 的 Codex 上，用一個已 merge 的小型 PR 從頭到尾跑過一次；兩方都沒有發現問題，因此略過了互相反駁，這一步尚未在完整流程中驗證。Claude Code 端也尚未從這個 plugin 驗證。
 
 ### 完整審查 repository，先討論再修正
 

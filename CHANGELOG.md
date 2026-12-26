@@ -2,6 +2,12 @@
 
 Behavior changes to the skills and the plugin package, newest first. These skills commit, push and post on your behalf, so read the entries between your installed version and the new one before updating. Docs-only and CI-only changes are left out.
 
+## Unreleased
+
+- Cross Review now **defaults to automatic depth and a summary**. Choose Standard for the two broad reviews alone, Deep or Exhaustive for more focused checks. Additional work may increase usage. Required gaps prevent a ready verdict. Full, blocking and GitHub draft views share the same rulings. Existing invocations and historical ledgers still work.
+
+- New skill `cross-review`: Claude and Codex review a PR independently, each side tries to refute the other's findings, and only what survives is reported. It is review-only and offers to post or fix findings afterwards. It works from both clients: in Claude Code it uses the `pr-review-toolkit` and `codex` plugins; in Codex a bundled `claude_review.py` helper runs Claude through `claude -p` with read-only tools. Either way the PR's code is sent to both providers and uses both accounts. Every finding is tracked in a per-run ledger, a refuter sees only five neutral fields of a claim, a verdict without evidence is retried once and then counted as no verdict, and the host must trace a claim itself before reporting it as a bug even when the refutation failed. A fourth verdict, `needs clarification`, covers reviews that cannot say the PR is sound. A `review_ledger.py` helper writes the blind claims, checks the answers and reconciles the ledger; in Claude Code it needs Python 3.10+ and the host does the same by hand without it. The report names the model and effort each reviewer ran with; in Claude Code a `codex_settings.py` helper reads Codex's from its session file, which needs Python 3.10+ and is skipped without it. Project rule files the PR itself rewrites do not count as the project's rules, secret values are kept out of findings, and a comment posted afterwards carries no mentions, links or images.
+
 ## 0.11.0 (2026-11-17)
 
 - **Default changed:** `watch-pr-feedback` now marks review threads as resolved after a round, when the pushed commit demonstrably fixes the concern (or the concern was already fixed) and the reply saying so was published. Rejected, needs-info, partially addressed and blocked threads stay open. Say "do not resolve threads" to keep the old behavior. `address-review-feedback` on its own still resolves threads only on request; it gains a `resolve_thread.py` helper for that.

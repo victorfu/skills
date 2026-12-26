@@ -1,0 +1,6 @@
+interface:
+  display_name: "Cross Review"
+  short_description: "Review a PR with Claude and Codex at a chosen depth"
+  default_prompt: "Use $devflow:cross-review to review the PR I provide with Codex and Claude independently, have each side try to refute the other's findings, and summarize verified findings, coverage and test gaps."
+policy:
+  allow_implicit_invocation: false

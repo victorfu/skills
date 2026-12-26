@@ -1,0 +1,297 @@
+{
+  "about": "One small pull request and what each party says about it, shared by tools/test_cross_review_e2e.py and docs/cross-review-rehearsal.md. No model is involved: the reviewers answer from this file.",
+  "files": {
+    "base": {
+      "shop.py": "def discount(total, percent):\n    return total * (1 - percent / 100)\n"
+    },
+    "head": {
+      "checkout.py": "import logging\nfrom shop import discount\n\n\ndef checkout(cart, form):\n    logging.info(\"card %s\", form[\"card\"]); price = discount(cart.total, int(form[\"percent\"]))\n    return price\n",
+      "refund.py": "def average_refund(orders):\n    if orders is None:\n        return 0\n    return sum(o.total for o in orders) / len(orders)\n\n\ndef note(order):\n    return order.note.strip()\n"
+    }
+  },
+  "reviews": {
+    "claude": {
+      "summary": "Checkout and refunds.",
+      "not_checked": [],
+      "findings": [
+        {
+          "severity": "high",
+          "confidence": "high",
+          "title": "A discount over 100 percent gives a negative price",
+          "file": "checkout.py",
+          "line_start": 6,
+          "line_end": 6,
+          "failure_scenario": "percent=150 in the form",
+          "evidence": "checkout.py:6 passes the form value to discount unchecked",
+          "recommendation": "see the title"
+        },
+        {
+          "severity": "low",
+          "confidence": "high",
+          "title": "Two statements on one line",
+          "file": "checkout.py",
+          "line_start": 6,
+          "line_end": 6,
+          "failure_scenario": "style",
+          "evidence": "checkout.py:6",
+          "recommendation": "see the title"
+        },
+        {
+          "severity": "medium",
+          "confidence": "medium",
+          "title": "Refund average divides by zero for an empty list",
+          "file": "refund.py",
+          "line_start": 4,
+          "line_end": 4,
+          "failure_scenario": "orders=[]",
+          "evidence": "refund.py:4; the caller is inferred",
+          "recommendation": "see the title"
+        }
+      ]
+    },
+    "codex": {
+      "findings": [
+        {
+          "severity": "medium",
+          "title": "discount accepts any percent",
+          "file": "shop.py",
+          "line_start": 2,
+          "line_end": 2,
+          "body": "No bound on percent; this function is not new."
+        },
+        {
+          "severity": "high",
+          "title": "The card number is written to the log",
+          "file": "checkout.py",
+          "line_start": 6,
+          "line_end": 6,
+          "body": "logging.info receives form[\"card\"]."
+        },
+        {
+          "severity": "medium",
+          "title": "note() fails when an order has no note",
+          "file": "refund.py",
+          "line_start": 8,
+          "line_end": 8,
+          "body": "order.note may be None."
+        }
+      ]
+    }
+  },
+  "ledger": {
+    "reviews": {
+      "claude": "complete",
+      "codex": "complete"
+    },
+    "raw": [
+      {
+        "id": "C1",
+        "source": "claude",
+        "severity": "high",
+        "confidence": "high",
+        "introduced": "yes",
+        "issue": "F-001"
+      },
+      {
+        "id": "C2",
+        "source": "claude",
+        "severity": "low",
+        "confidence": "high",
+        "excluded": "style preference, no project rule behind it"
+      },
+      {
+        "id": "C3",
+        "source": "claude",
+        "severity": "medium",
+        "confidence": "medium",
+        "introduced": "yes",
+        "issue": "F-003"
+      },
+      {
+        "id": "X1",
+        "source": "codex",
+        "severity": "medium",
+        "introduced": "no",
+        "issue": "F-001"
+      },
+      {
+        "id": "X2",
+        "source": "codex",
+        "severity": "high",
+        "introduced": "yes",
+        "issue": "F-002"
+      },
+      {
+        "id": "X3",
+        "source": "codex",
+        "severity": "medium",
+        "introduced": "yes",
+        "issue": "F-004"
+      }
+    ],
+    "issues": [
+      {
+        "id": "F-001",
+        "severity": "high",
+        "location": "checkout.py:6",
+        "claim": "A discount above 100 percent produces a negative price.",
+        "failure_scenario": "The form sends percent=150 and the order total becomes negative.",
+        "conflicts": [
+          "Introduced: one side says checkout.py:6 is a new unchecked caller, the other that shop.py:2 never had a bound.",
+          "Severity: one side rates it high, the other medium."
+        ]
+      },
+      {
+        "id": "F-002",
+        "severity": "high",
+        "location": "checkout.py:6",
+        "claim": "The card number is written to the application log.",
+        "failure_scenario": "Every checkout logs the full card number.",
+        "conflicts": []
+      },
+      {
+        "id": "F-003",
+        "severity": "medium",
+        "location": "refund.py:4",
+        "claim": "The refund average divides by zero for an empty list.",
+        "failure_scenario": "average_refund([]) raises ZeroDivisionError.",
+        "conflicts": []
+      },
+      {
+        "id": "F-004",
+        "severity": "medium",
+        "location": "refund.py:8",
+        "claim": "note() fails for an order without a note.",
+        "failure_scenario": "order.note is None and .strip() raises AttributeError.",
+        "conflicts": []
+      }
+    ]
+  },
+  "answers": {
+    "claude_first": {
+      "verdicts": [
+        {
+          "id": "F-002",
+          "verdict": "CONFIRMED",
+          "evidence": "checkout.py:6 passes form[\"card\"] to logging.info with no masking.",
+          "introduced_by_pr": "yes",
+          "severity": "high"
+        },
+        {
+          "id": "F-004",
+          "verdict": "REFUTED",
+          "evidence": " ",
+          "introduced_by_pr": "yes",
+          "severity": "medium"
+        },
+        {
+          "id": "B9",
+          "verdict": "CONFIRMED",
+          "evidence": "an id nobody asked about",
+          "introduced_by_pr": "yes",
+          "severity": "medium"
+        }
+      ]
+    },
+    "claude_retry": {
+      "verdicts": [
+        {
+          "id": "F-004",
+          "verdict": "REFUTED",
+          "evidence": "refund.py:2 returns early when orders is None, so a missing note cannot get here.",
+          "introduced_by_pr": "yes",
+          "severity": "medium"
+        }
+      ]
+    },
+    "codex_first": "Here is my answer.\n```json\n{\n \"verdicts\": [\n  {\n   \"id\": \"F-003\",\n   \"verdict\": \"REFUTED\",\n   \"evidence\": \"refund.py:2 returns 0 before the division when there are no orders.\",\n   \"introduced_by_pr\": \"yes\",\n   \"severity\": \"medium\"\n  }\n ]\n}\n```\n"
+  },
+  "rulings": {
+    "F-001": {
+      "refutation": {
+        "status": "not run"
+      },
+      "final": {
+        "verdict": "confirmed",
+        "scope": "introduced",
+        "severity": "must fix",
+        "reason": "shop.py:2 is unchanged from the base, but checkout.py:6 is a new caller that passes the form value unchecked: a new way to reach the old gap."
+      }
+    },
+    "F-002": {
+      "refutation": {
+        "status": "confirmed",
+        "retried": false,
+        "evidence": "checkout.py:6 passes form[\"card\"] to logging.info with no masking."
+      },
+      "final": {
+        "verdict": "confirmed",
+        "scope": "introduced",
+        "severity": "must fix",
+        "reason": "checkout.py:6 logs form[\"card\"] on every call; the file is new in this PR."
+      }
+    },
+    "F-003": {
+      "refutation": {
+        "status": "refuted",
+        "retried": false,
+        "evidence": "refund.py:2 returns 0 before the division when there are no orders."
+      },
+      "final": {
+        "verdict": "confirmed",
+        "scope": "introduced",
+        "severity": "should fix",
+        "reason": "The guard at refund.py:2 covers None only; an empty list passes it and reaches the division at refund.py:4."
+      }
+    },
+    "F-004": {
+      "refutation": {
+        "status": "refuted",
+        "retried": true,
+        "evidence": "refund.py:2 returns early when orders is None, so a missing note cannot get here."
+      },
+      "final": {
+        "verdict": "uncertain",
+        "scope": "introduced",
+        "severity": "should fix",
+        "reason": "The cited guard is in another function and says nothing about order.note. Missing: whether any caller can pass an order whose note is None; note() has no caller in the diff."
+      }
+    }
+  },
+  "expected": {
+    "claims_for_claude": [
+      "F-002",
+      "F-004"
+    ],
+    "claims_for_codex": [
+      "F-003"
+    ],
+    "check": {
+      "consistent": true,
+      "problems": [],
+      "incomplete_reviews": [],
+      "range_valid": true,
+      "blocking": [
+        "F-001",
+        "F-002"
+      ],
+      "unsettled": [],
+      "allowed_verdicts": [
+        "merge after fixes",
+        "needs a redesign"
+      ],
+      "counts": {
+        "claude": 3,
+        "codex": 3,
+        "excluded": 1,
+        "issues": 4,
+        "overlapping": 1,
+        "confirmed": 3,
+        "refuted": 0,
+        "uncertain": 1,
+        "pre_existing": 0,
+        "no_verdict": 0
+      }
+    }
+  }
+}
