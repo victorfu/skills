@@ -14,6 +14,7 @@ import time
 
 from watch_pr import save_state, parse_target
 
+MAX_BODY = 2 * 1024 * 1024
 EVENTS = 'pull_request,pull_request_review,pull_request_review_comment,issue_comment,check_run,check_suite,status,workflow_run'
 
 
@@ -58,15 +59,34 @@ def make_handler(target, route, wake, base=None):
             self.connection.settimeout(5)
 
         def do_POST(self):
-            if self.path != route:
+            wrong_route = self.path != route
+            lengths = self.headers.get_all('Content-Length', [])
+            if len(lengths) > 1 or 'Transfer-Encoding' in self.headers:
+                self.send_error(404 if wrong_route else 400)
+                return
+            length = lengths[0].strip() if lengths else '0'
+            if not length.isascii() or not length.isdecimal():
+                self.send_error(404 if wrong_route else 400)
+                return
+            # Bound conversion even on Python versions without an integer digit limit.
+            length = length.lstrip('0')
+            size = int(length) if 0 < len(length) <= len(str(MAX_BODY)) else 0
+            if not 0 < size <= MAX_BODY:
+                self.send_error(404 if wrong_route else 413)
+                return
+            try:
+                # Closing with unread POST data can interrupt the client's 404 response.
+                body = self.rfile.read(size)
+            except TimeoutError:
+                self.send_error(404 if wrong_route else 408)
+                return
+            if wrong_route:
                 self.send_error(404)
                 return
             try:
-                size = int(self.headers.get('Content-Length', '0'))
-                if not 0 < size <= 2 * 1024 * 1024:
-                    self.send_error(413)
-                    return
-                payload = json.loads(self.rfile.read(size))
+                if len(body) != size:
+                    raise ValueError('Incomplete body')
+                payload = json.loads(body)
                 if not isinstance(payload, dict):
                     raise ValueError('Expected object')
                 if relevant(self.headers.get('X-GitHub-Event'), payload,

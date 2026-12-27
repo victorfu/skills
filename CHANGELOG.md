@@ -5,6 +5,7 @@ Behavior changes to the skills and the plugin package, newest first. These skill
 ## Unreleased
 
 - Cross Review treats an explanation for skipping a scope as a coverage gap, even when the reviewer reports completion.
+- The local `watch-pr-feedback` receiver reads in-limit POST bodies before replying 404 on a wrong route and rejects truncated deliveries.
 
 - Cross Review rejects placeholder evidence for each scope and checks blind claims for reviewer attribution even in locations. Technical settings such as `model=legacy` can pass unchanged.
 

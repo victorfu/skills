@@ -28,6 +28,6 @@
     "skills/watch-pr-feedback/scripts/ci_logs.py": "7ee6c364e41cccf47da6dae9cbe622c7aab1af58fd462935a6b2211041e52d78",
     "skills/watch-pr-feedback/scripts/hybrid_watch.py": "83b6828630b5f88135632f80b534b5f72759ffaa3426333f5ed21ccc1f92d3b3",
     "skills/watch-pr-feedback/scripts/watch_pr.py": "8dde474b5691aaf968a182cf26a1bddcf37f17805873f9b03fe40ad4ccf6cfd4",
-    "skills/watch-pr-feedback/scripts/webhook_receiver.py": "44b0981a7a6c738010f156d7a1b566454af1b2aed188b14a3191c10f0f4cb7b4"
+    "skills/watch-pr-feedback/scripts/webhook_receiver.py": "4b1cd300ad2f983b01346f415eaff0df5efb963ef24c917ae53d463845a325c3"
   }
 }
