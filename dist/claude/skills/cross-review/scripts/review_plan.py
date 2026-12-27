@@ -132,12 +132,19 @@ def plan_id(plan):
 NO_EVIDENCE = re.compile(
     r"ok(?:ay)?|yes|no|done|complete(?:d)?|checked|verified|reviewed|pass(?:ed)?|lgtm|all good|"
     r"n\s*/?\s*a|none|null|tbd|todo|pending|not applicable|no (?:findings|issues|problems|evidence)|"
-    r"skip(?:ped)?|unchecked|unverified|unreviewed|not available|"
+    r"(?:已經|已经|已)?\s*(?:檢查|检查|確認|确认|驗證|验证|審查|审查|查核|完成)|"
+    r"沒問題|没问题|無異常|无异常"
+)
+
+# Only a leading omission followed by a reason counts here. Observations can
+# quote these words or describe a limitation on another platform.
+OMISSION = re.compile(
+    r"(?:skip(?:ped)?|unchecked|unverified|unreviewed|not available|"
     r"(?:i )?(?:have )?not (?:yet )?(?:checked|verified|reviewed|tested|inspected|done)(?: yet)?|"
     r"(?:i )?(?:cannot|can't|could not|couldn't|did not|didn't|unable to) (?:check|verify|review|test|inspect)|"
-    r"(?:尚未|還未|还未|未|無法|无法|沒有|没有|已經|已经|已)?\s*"
-    r"(?:檢查|检查|確認|确认|驗證|验证|審查|审查|查核|完成|略過|略过|跳過|跳过)|"
-    r"不適用|不适用|無|无|沒問題|没问题|無異常|无异常"
+    r"(?:尚未|還未|还未|未|無法|无法|沒有|没有)\s*(?:檢查|检查|確認|确认|驗證|验证|審查|审查|查核|完成)|"
+    r"(?:已經|已经|已)?\s*(?:略過|略过|跳過|跳过)|不適用|不适用|無|无)"
+    r"(?:$| ?[:(]| [-—] |,? (?:due to|because|owing to) | ?,? ?(?:因|由於|由于))"
 )
 
 
@@ -145,8 +152,12 @@ def has_scope_evidence(value):
     if not text(value):
         return False
     normalized = ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
-    normalized = normalized.strip(" .,!?:;。、…-—_'\"`")
-    return any(c.isalnum() for c in normalized) and not NO_EVIDENCE.fullmatch(normalized)
+    normalized = normalized.strip(" .,!?:;。、…-—_")
+    # Keep opening quotes on a literal followed by an observation.
+    if len(normalized) >= 2 and normalized[0] in ("'", '"', '`') and normalized[-1] == normalized[0]:
+        normalized = normalized[1:-1].strip(" .,!?:;。、…-—_")
+    return (any(c.isalnum() for c in normalized)
+            and not NO_EVIDENCE.fullmatch(normalized) and not OMISSION.match(normalized))
 
 
 def group_results(plan, results):

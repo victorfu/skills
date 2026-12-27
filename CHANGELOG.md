@@ -4,6 +4,8 @@ Behavior changes to the skills and the plugin package, newest first. These skill
 
 ## Unreleased
 
+- Cross Review treats an explanation for skipping a scope as a coverage gap, even when the reviewer reports completion.
+
 - Cross Review rejects placeholder evidence for each scope and checks blind claims for reviewer attribution even in locations. Technical settings such as `model=legacy` can pass unchanged.
 
 - Cross Review now **defaults to automatic depth and a summary**. Choose Standard for the two broad reviews alone, Deep or Exhaustive for more focused checks. Additional work may increase usage. Required gaps prevent a ready verdict. Full, blocking and GitHub draft views share the same rulings. Existing invocations and historical ledgers still work.

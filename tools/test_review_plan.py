@@ -203,12 +203,15 @@ class PlannerTests(unittest.TestCase):
         for host in planner.SIDES:
             p = plan(host)
             answers = results(p)
-            for value in ('ok', 'done', 'N/A', 'not checked', 'skipped', '未檢查', '未確認', '無法驗證',
+            for value in ('未檢查（逾時）', 'not checked due to timeout', 'Skipped: timeout', '無法驗證：缺少檔案',
+                          ' NOT   reviewed   BECAUSE access failed.', 'Skipped (timeout)', '未確認，因為沒有權限',
+                          'ＳＫＩＰＰＥＤ：timeout', 'ok', 'done', 'N/A', 'not checked', 'skipped', '未檢查', '未確認', '無法驗證',
                           '  ', None, 42, ' ＯＫ！ ', ' Not   CHECKED... ', 'Ｎ／Ａ。', '尚未检查', 'No findings', '---'):
                 answers[-1]['checked']['refund.py'] = value
                 with self.subTest(host=host, value=value), self.assertRaisesRegex(ValueError, r'[CX]-2.*refund\.py'):
                     check(p, answers)
             for value in ('Traced refund.py:42 to checkout.py:115 and verified duplicate refunds are rejected.',
+                          '"Skipped: timeout" is returned by refund.py when the timer expires.',
                           '確認空值會回傳 N/A，呼叫端在顯示前有處理。', '  Verified null returns OK. Windows not checked.  '):
                 answers[-1]['checked']['refund.py'] = value
                 report = check(p, answers)
@@ -217,6 +220,34 @@ class PlannerTests(unittest.TestCase):
             answers[0]['checked']['whole diff'] = 'Done!'
             with self.subTest(host=host), self.assertRaisesRegex(ValueError, 'C-general.*whole diff'):
                 check(p, answers)
+
+    def test_reason_only_across_assignments(self):
+        p = plan()
+        p['assignments'][-1]['scope'] = ['null handling', 'refund.py']
+        answers = results(p)
+        checked = answers[-1]['checked']
+        checked['null handling'] = 'Verified null returns OK. Windows not checked.'
+        checked['refund.py'] = 'Verified refund.py returns "Skipped: timeout" on expiry.'
+        report = check(p, answers)
+        self.assertEqual(report['allowed_verdicts'], ['ready to merge'])
+        self.assertEqual(report['coverage']['reviewers'][-1]['checked'], checked.copy())
+        answers[1]['checked']['whole diff'] = 'Skipped: timeout'
+        with self.assertRaisesRegex(ValueError, 'X-general.*whole diff'):
+            planner.seed(p, answers)
+        answers[1] = results(p)[1]
+        checked['refund.py'] = '未檢查（逾時）'
+        with self.assertRaisesRegex(ValueError, 'X-2.*refund.py'):
+            planner.seed(p, answers)
+        p['assignments'][-1]['required'] = False
+        answers = results(p)
+        answers[-1]['checked']['refund.py'] = '未檢查（逾時）'
+        with self.assertRaisesRegex(ValueError, 'X-2.*refund.py'):
+            planner.seed(p, answers)
+        del answers[-1]['checked']['refund.py']
+        answers[-1].update(status='partial', reason='逾時', not_checked=['refund.py'])
+        report = check(p, answers)
+        self.assertEqual(report['allowed_verdicts'], ['ready to merge'])
+        self.assertEqual(report['coverage']['optional_missing'][0]['reason'], '逾時')
 
     def test_incomplete_scope_and_retry(self):
         p = plan()
@@ -309,22 +340,54 @@ class PlannerTests(unittest.TestCase):
         p = plan()
         (folder / 'plan.json').write_text(json.dumps(p), encoding='utf-8')
         answers = results(p)
-        answers[-1]['checked']['refund.py'] = 'not checked'
-        self.assertIn('refund.py', seed(2))
-        answers[-1].update(status='partial', reason='Missing evidence', checked={}, not_checked=['refund.py'])
-        data = seed()
-        save()
         args = ('check', '--ledger', 'ledger.json', '--head', HEAD, '--base', BASE)
+        for invalid in ('not checked', 'not checked due to timeout'):
+            answers[-1]['checked']['refund.py'] = invalid
+            self.assertRegex(seed(2), 'X-2.*refund.py')
+        answers[-1]['findings'] = [dict(key='empty', severity='high', confidence='high', introduced='yes')]
+        self.assertRegex(seed(2), 'X-2.*refund.py')
+        retry = deepcopy(dict(answers[-1], attempt=2))
+        answers[-1].update(status='partial', reason='timeout', checked={}, not_checked=['refund.py'])
+
+        def mapped():
+            data = seed()
+            self.assertEqual([r['key'] for r in data['raw']], ['empty'])
+            data['raw'][0]['issue'] = 'F-001'
+            data['issues'] = [issue('F-001', final='refuted', priority=None)]
+            return data
+
+        data = mapped()
+        save()
         report = run(ledger.__file__, *args)
         self.assertEqual(report['allowed_verdicts'], ['needs clarification'])
         self.assertEqual((report['coverage']['completed'], report['coverage']['required']), (3, 4))
+        self.assertEqual(report['counts']['codex'], 1)
+        data['issues'] = [issue('F-001', priority='must fix')]
+        save()
+        report = run(ledger.__file__, *args)
+        self.assertEqual(report['blocking'], ['F-001'])
+        self.assertEqual(report['coverage']['missing'][0]['reason'], 'timeout')
+        self.assertNotIn('ready to merge', report['allowed_verdicts'])
+        answers.append(retry)
+        self.assertRegex(seed(2), 'X-2.*refund.py')
+        retry['checked']['refund.py'] = 'Verified empty orders return zero'
+        data = mapped()
+        save()
+        report = run(ledger.__file__, *args)
+        self.assertEqual(report['coverage']['completed'], 4)
+        self.assertEqual(report['allowed_verdicts'], ['ready to merge'])
+        data['issues'] = [issue('F-001', priority='must fix')]
+        save()
+        report = run(ledger.__file__, *args)
+        self.assertEqual(report['allowed_verdicts'], ['merge after fixes', 'needs a redesign'])
         answers = results(p)
         data = seed()
-        data['results'][-1]['checked']['refund.py'] = 'ok'
-        save()
-        report = run(ledger.__file__, *args, code=1)
-        self.assertFalse(report['consistent'])
-        self.assertEqual(report['allowed_verdicts'], ['needs clarification'])
+        for invalid in ('ok', '無法驗證：缺少檔案'):
+            data['results'][-1]['checked']['refund.py'] = invalid
+            save()
+            report = run(ledger.__file__, *args, code=1)
+            self.assertFalse(report['consistent'])
+            self.assertEqual(report['allowed_verdicts'], ['needs clarification'])
 
         for side in planner.SIDES:
             answers = results(p)
