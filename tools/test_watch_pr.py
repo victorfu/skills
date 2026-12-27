@@ -1,6 +1,7 @@
 """Offline regression tests: no GitHub credentials, pushes or live webhooks."""
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
+from email.message import Message
 import io
 import json
 from pathlib import Path
@@ -10,7 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -477,30 +478,109 @@ class HybridTests(unittest.TestCase):
                     hybrid.run(args)
                 self.assertEqual(calls, expected)
 
-    def test_receiver_http_filter_and_deduplicate(self):
+    def start_receiver(self):
         wakes = []
         server = receiver.HTTPServer(('127.0.0.1', 0), receiver.make_handler(TARGET, '/secret', lambda: wakes.append(1)))
-        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        self.addCleanup(server.server_close)
+        worker = threading.Thread(target=server.serve_forever)
         worker.start()
-        try:
-            def post(payload, event='issue_comment', delivery='one', route='/secret'):
-                request = Request(f'http://127.0.0.1:{server.server_port}{route}',
-                    data=json.dumps(payload).encode(), headers={'X-GitHub-Event': event, 'X-GitHub-Delivery': delivery})
-                with urlopen(request, timeout=2) as response:
-                    return response.status
-            payload = {'repository': {'full_name': 'o/r'}, 'issue': {'number': 1, 'pull_request': {}}}
-            self.assertEqual(post(payload), 202)
-            post(payload)
-            post(dict(payload, issue={'number': 2, 'pull_request': {}}), delivery='two')
-            self.assertEqual(len(wakes), 1)
-            post({'repository': {'full_name': 'other/repo'}}, event='check_run', delivery='three')
-            self.assertEqual(len(wakes), 1)
-            with self.assertRaises(HTTPError):
-                post(payload, route='/wrong')
-        finally:
-            server.shutdown()
-            server.server_close()
-            worker.join()
+        self.addCleanup(worker.join)
+        self.addCleanup(server.shutdown)
+
+        def post(payload, event='issue_comment', delivery='one', route='/secret'):
+            body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            request = Request(f'http://127.0.0.1:{server.server_port}{route}', data=body,
+                              headers={'X-GitHub-Event': event, 'X-GitHub-Delivery': delivery})
+            with urlopen(request, timeout=2) as response:
+                response.read()
+                return response.status
+
+        payload = {'repository': {'full_name': 'o/r'}, 'issue': {'number': 1, 'pull_request': {}}}
+        return post, payload, wakes
+
+    def assert_http_error(self, code, post, body, **kwargs):
+        with self.assertRaises(HTTPError) as caught:
+            post(body, **kwargs)
+        with caught.exception as error:
+            self.assertEqual(error.code, code)
+            self.assertTrue(error.read())
+
+    def test_receiver_http_filter_and_deduplicate(self):
+        post, payload, wakes = self.start_receiver()
+        self.assertEqual(post(payload), 202)
+        post(payload)
+        post(dict(payload, issue={'number': 2, 'pull_request': {}}), delivery='two')
+        self.assertEqual(len(wakes), 1)
+        post({'repository': {'full_name': 'other/repo'}}, event='check_run', delivery='three')
+        self.assertEqual(len(wakes), 1)
+        self.assert_http_error(404, post, payload, route='/wrong')
+
+    def test_wrong_route_preserves_delivery(self):
+        post, payload, wakes = self.start_receiver()
+        self.assert_http_error(404, post, payload, delivery='fresh', route='/wrong')
+        self.assertEqual(wakes, [])
+        self.assertEqual(post(payload, delivery='fresh'), 202)
+        self.assertEqual(wakes, [1])
+        self.assertEqual(post(payload, delivery='fresh'), 202)
+        self.assertEqual(wakes, [1])
+
+    def test_wrong_route_large_and_invalid_bodies(self):
+        post, payload, wakes = self.start_receiver()
+        self.assert_http_error(404, post, b'{', route='/wrong')
+        self.assert_http_error(404, post, dict(payload, pad='x' * 262144), route='/wrong')
+        self.assert_http_error(400, post, b'{')
+        self.assert_http_error(413, post, b'')
+        self.assertEqual(wakes, [])
+        self.assertEqual(post(payload), 202)
+        self.assertEqual(wakes, [1])
+
+    def test_receiver_bounded_read_before_response(self):
+        wake = Mock()
+        handler = receiver.make_handler(TARGET, '/secret', wake)
+        body = b'{"repository":{"full_name":"o/r"}}'
+        size = str(len(body))
+        for route, length, response, reads in [
+                ('/wrong', size, 404, [len(body)]),
+                *[('/wrong', invalid, 404, []) for invalid in (None, 'bad', '-1', '0', '2097153', '1_0', '+5', '9' * 100, ('5', '6'))],
+                ('/secret', '2097153', 413, []), ('/secret', 'bad', 400, []),
+                ('/secret', str(len(body) + 1), 400, [len(body) + 1])]:
+            with self.subTest(route=route, length=length):
+                request = handler.__new__(handler)
+                request.path = route
+                request.headers = Message()
+                request.headers['X-GitHub-Event'] = 'check_run'
+                for value in length if isinstance(length, tuple) else (length,):
+                    if value is not None:
+                        request.headers['Content-Length'] = value
+                events = []
+                request.rfile = Mock()
+                request.rfile.read.side_effect = lambda n: events.append(n) or body
+                request.send_error = lambda code: events.append(('error', code))
+                request.send_response = lambda code: events.append(('status', code))
+                request.end_headers = Mock()
+                with patch.object(receiver.json, 'loads') as loads, patch.object(receiver, 'relevant') as relevant:
+                    request.do_POST()
+                    self.assertEqual(events, reads + [('error', response)])
+                    loads.assert_not_called()
+                    relevant.assert_not_called()
+                wake.assert_not_called()
+
+    def test_receiver_body_timeout(self):
+        wake = Mock()
+        handler = receiver.make_handler(TARGET, '/secret', wake)
+        for route, code in [('/wrong', 404), ('/secret', 408)]:
+            with self.subTest(route=route):
+                request = handler.__new__(handler)
+                request.path = route
+                request.headers = Message()
+                request.headers['Content-Length'] = '10'
+                request.rfile = Mock()
+                request.rfile.read.side_effect = TimeoutError
+                request.send_error = Mock()
+                request.do_POST()
+                request.rfile.read.assert_called_once_with(10)
+                request.send_error.assert_called_once_with(code)
+                wake.assert_not_called()
 
     def test_webhook_wakes_before_reconciliation_and_refetches(self):
         with tempfile.TemporaryDirectory() as folder:

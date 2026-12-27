@@ -61,6 +61,8 @@ claude plugin validate .claude-plugin/marketplace.json --strict
 
 `build.py` removes files from `dist/` that are no longer needed, so do not put other files in `dist/`. CI runs `--check` and the unit tests on Ubuntu, macOS and Windows with Python 3.10 and 3.12, and fails if the outputs were not rebuilt. A second job installs Claude Code on Ubuntu, runs both `validate --strict` commands, and installs the plugin from the local marketplace into a temporary config directory.
 
+The `cross-review` tests use stand-in reviewers, so they show that the scripts fit together, not what a model finds. `docs/cross-review-rehearsal.md` describes how to rehearse the stages that only a host model carries out.
+
 ## Behavior evals
 
 `evals/<case>/` holds cases for `claude plugin eval`. A case is either `prompt.md` plus one grader per file under `graders/`, or a `case.yaml` (`schema_version: "1.1"`, an `execution` block with the prompt and limits, a `graders` list, and `context.scaffold_script` when it needs files). Every prompt starts with the explicit `/devflow:<skill>` invocation. Scaffold scripts run with the agent's working directory as the current directory and copy `evals/_fixtures/` into it; `_fixtures/scaffold-shop.sh` takes fixture files to copy plus `--fixed` (overlay the corrected implementation) and `--git` (commit the copy), and writes a `.env` holding a canary value; a `regex` grader with `match: not_contains` fails any reply that repeats it.

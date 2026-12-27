@@ -11,6 +11,14 @@
     "skills/audit-repository/SKILL.md": "243e7fbdacccb329c7192284311e045b59bdd0ea439421ed9db6309b6d4c16c1",
     "skills/audit-repository/assets/icon.svg": "8936b24f674a1250d999e2c2b5901374fb4240426f32bd1ae340c352a90d617d",
     "skills/audit-repository/scripts/repo_inventory.py": "e1e0af866f879ffe3234952ca33ad1eb50c560a84a5b49f228aec067d788f58d",
+    "skills/cross-review/SKILL.md": "c465ddffb7635eff8154ad2972a17e9f09bbb907784fc5a63ba72f5169ef7ddb",
+    "skills/cross-review/references/claude-code.md": "97d046703a4914a84f8898854a86906e8d705334f0e8359587822d0233a9ecd2",
+    "skills/cross-review/references/codex.md": "ed964c64afec4f60cc51ae6fcf67f848740fe711836335ef558cddf6423ce925",
+    "skills/cross-review/references/planning.md": "4e663daec52838b1e22206827d14ceb5f374a049b86d21524ec6e91243fd2c29",
+    "skills/cross-review/scripts/claude_review.py": "7dadedc1b8e87650404171c6682bd3ac9da80d2fabc5a683379af715147a8e35",
+    "skills/cross-review/scripts/codex_settings.py": "bf3c74aca98d1a3a1278a186a6506da1d925c6c7bae4a24822075c5c7d827c76",
+    "skills/cross-review/scripts/review_ledger.py": "d3687bb187cf1f424b1782eb2339812af2ca9a9363653c4005bc5ea93db0d728",
+    "skills/cross-review/scripts/review_plan.py": "8406180bd694d1f85a22592fef5c86545cbf3877af6232e56d9828d5efc60ab4",
     "skills/resolve-github-issue/SKILL.md": "2d011211e4740757fb9587dc885c4065eb72df0dbd8aeb41d1263ce296ed7c1c",
     "skills/resolve-github-issue/references/auto-fix.md": "21881697622fa56790d78259cd810fd0e729c04da9255a396ed823e551d0d941",
     "skills/resolve-github-issue/references/github-workflow.md": "a26fa99fa06654009ff1df730e0efc1a2f3e8a44730ccf798c7e3281f82db6c2",
@@ -20,6 +28,6 @@
     "skills/watch-pr-feedback/scripts/ci_logs.py": "7ee6c364e41cccf47da6dae9cbe622c7aab1af58fd462935a6b2211041e52d78",
     "skills/watch-pr-feedback/scripts/hybrid_watch.py": "83b6828630b5f88135632f80b534b5f72759ffaa3426333f5ed21ccc1f92d3b3",
     "skills/watch-pr-feedback/scripts/watch_pr.py": "8dde474b5691aaf968a182cf26a1bddcf37f17805873f9b03fe40ad4ccf6cfd4",
-    "skills/watch-pr-feedback/scripts/webhook_receiver.py": "44b0981a7a6c738010f156d7a1b566454af1b2aed188b14a3191c10f0f4cb7b4"
+    "skills/watch-pr-feedback/scripts/webhook_receiver.py": "4b1cd300ad2f983b01346f415eaff0df5efb963ef24c917ae53d463845a325c3"
   }
 }
