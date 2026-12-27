@@ -99,6 +99,10 @@ python3 "<skill-dir>/scripts/review_ledger.py" claims --ledger "<scratchpad>/led
 
 `--for codex` gives the claims Codex must try to refute, which are the ones only Claude raised. If Python is not available (Claude Code only), write the same list by hand, with those five fields and no others.
 
+Before sending anything, check the entire batch, including locations. Reject explicit reviewer metadata, assignment IDs and attributed raw IDs such as “X1 found”. Keep technical facts like `model=legacy` and `Cell C1 contains X1`. Rewrite the flagged field neutrally in the ledger and validate the entire batch again without dropping issues. The helper detects common patterns. You must also check indirect clues and ambiguous names.
+
+Use a dedicated scratch file per direction. With Python, send only the output named by the current successful export. On error or null output, never use an earlier file. For retries, copy only the requested IDs unchanged from the validated batch and verify the subset before dispatch.
+
 Follow the reference's Refute part; both directions can run at the same time. Both get the same brief: the worktree path, the diff command from section 1, the claims file, the rule files the PR changes, and these instructions:
 
 > Try to refute each claim by reading the code, its callers, the tests and the project rules (`CLAUDE.md`, `AGENTS.md`, `.claude/rules/`, as they were before the PR). Do not agree by default, and do not reject without evidence. Read-only. For each claim, look for a fact that makes it false:

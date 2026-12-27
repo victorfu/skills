@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import unicodedata
 import uuid
 
 SIDES = ('claude', 'codex')
@@ -127,6 +128,27 @@ def plan_id(plan):
     return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
 
 
+# Match only bare responses. A substantive observation can itself quote a placeholder.
+NO_EVIDENCE = re.compile(
+    r"ok(?:ay)?|yes|no|done|complete(?:d)?|checked|verified|reviewed|pass(?:ed)?|lgtm|all good|"
+    r"n\s*/?\s*a|none|null|tbd|todo|pending|not applicable|no (?:findings|issues|problems|evidence)|"
+    r"skip(?:ped)?|unchecked|unverified|unreviewed|not available|"
+    r"(?:i )?(?:have )?not (?:yet )?(?:checked|verified|reviewed|tested|inspected|done)(?: yet)?|"
+    r"(?:i )?(?:cannot|can't|could not|couldn't|did not|didn't|unable to) (?:check|verify|review|test|inspect)|"
+    r"(?:尚未|還未|还未|未|無法|无法|沒有|没有|已經|已经|已)?\s*"
+    r"(?:檢查|检查|確認|确认|驗證|验证|審查|审查|查核|完成|略過|略过|跳過|跳过)|"
+    r"不適用|不适用|無|无|沒問題|没问题|無異常|无异常"
+)
+
+
+def has_scope_evidence(value):
+    if not text(value):
+        return False
+    normalized = ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
+    normalized = normalized.strip(" .,!?:;。、…-—_'\"`")
+    return any(c.isalnum() for c in normalized) and not NO_EVIDENCE.fullmatch(normalized)
+
+
 def group_results(plan, results):
     tasks = {a['id']: a for a in plan['assignments']}
     require(isinstance(results, list), 'Missing results array')
@@ -149,8 +171,10 @@ def group_results(plan, results):
         require(status in ('complete', 'partial', 'failed', 'skipped'), f'{name}: invalid status')
         require(status == 'complete' or text(r.get('reason')), f'{name}: explain incomplete work')
         checked = r.get('checked')
-        require(isinstance(checked, dict) and checked.keys() <= set(task['scope']) and all(map(text, checked.values())),
+        require(isinstance(checked, dict) and checked.keys() <= set(task['scope']),
                 f'{name}: expected work evidence by scope item')
+        for scope, evidence in checked.items():
+            require(has_scope_evidence(evidence), f'{name}: {scope}: expected a concrete observation, not a placeholder')
         require(all(strings(r.get(k)) for k in ('test_gaps', 'not_checked', 'residual_risks'))
                 and isinstance(r.get('findings'), list), f'{name}: missing or invalid result arrays')
         if status == 'complete':

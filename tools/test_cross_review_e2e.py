@@ -273,6 +273,14 @@ class CrossReviewEndToEnd(unittest.TestCase):
         self.assertEqual((done.returncode, json.loads(done.stdout)['model'], json.loads(done.stdout)['sandbox']), (0, 'gpt-x', 'read-only'))
         self.rule_and_reconcile(ledger, {v['id']: v for v in by_claude['verdicts'] + by_codex['verdicts']})
 
+    def test_refute_rejects_attributed_retry_before_dispatch(self):
+        issue = SCENARIO['ledger']['issues'][0]
+        claim = {k: issue[k] for k in CLAIM_FIELDS}
+        claim['location'] = 'refund.py:7 (reviewer_id=X-1)'
+        code, text, prompts = self.claude('refute', '--claims', self.write('retry.json', [claim]), answers=[{}])
+        self.assertEqual((code, prompts), (2, []))
+        self.assertIn('location', json.loads(text)['error'])
+
 
 if __name__ == '__main__':
     unittest.main()

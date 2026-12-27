@@ -19,6 +19,8 @@ import json
 from pathlib import Path
 import re
 import sys
+import tempfile
+import unicodedata
 
 import review_plan
 from review_plan import SIDES, SEVERITIES, INTRODUCED, COMMIT
@@ -26,10 +28,43 @@ from review_plan import SIDES, SEVERITIES, INTRODUCED, COMMIT
 VERDICTS = ('CONFIRMED', 'REFUTED', 'UNCERTAIN')
 CLAIM_FIELDS = ('id', 'severity', 'location', 'claim', 'failure_scenario')
 VERDICT_FIELDS = ('id', 'verdict', 'evidence', 'introduced_by_pr', 'severity')
-# Catch explicit attribution before export. The host still checks prose for indirect clues.
-ATTRIBUTION = re.compile(r'\b(?:reviewer_id|plan_id|lens|confidence|source|model|raw_id)\s*["\x27]?\s*[:=]'
-                         r'|\b(?:claude|codex)\s+(?:reported|found|identified|says)\b'
-                         r'|\b[CX]-(?:general|[1-6])\b', re.I)
+# ASCII token edges also recognize markers directly adjacent to Chinese prose.
+ACTOR = r'(?:claude(?: code)?|codex|[cx][0-9]+)'
+METADATA = re.compile(r"""(?<![a-z0-9_])(reviewer(?:[ _-]?id)?|plan[ _-]?id|raw[ _-]?ids?|lens|confidence|source|model)
+                          ["']?\s*[:=]\s*["']?""", re.X)
+ATTRIBUTION = re.compile(
+    rf'(?<![a-z0-9_])(?:[cx]-(?:general|[1-6])(?![a-z0-9_])|'
+    rf'{ACTOR}(?![a-z0-9_])[\s,:、-]*(?:(?:reported|found|identified|says|flagged)(?![a-z])|發現|发现|指出|回報|報告|报告)|'
+    rf'(?:reported|found|identified|flagged) by {ACTOR}(?![a-z0-9_]))')
+REVIEW_VALUES = {
+    'confidence': {'low', 'medium', 'high'},
+    'lens': {*review_plan.TOOLKIT, 'general', 'compatibility', 'privacy', 'security', 'performance', 'reliability'},
+}
+
+
+def normalize(value):
+    return ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
+
+
+def has_attribution(value, lenses):
+    normalized = normalize(value)
+    if ATTRIBUTION.search(normalized):
+        return True
+    for match in METADATA.finditer(normalized):
+        key = match[1]
+        tail = normalized[match.end():]
+        if key in ('source', 'model'):
+            if re.match(rf'(?:{ACTOR}(?![a-z0-9_])|gpt-)', tail):
+                return True
+        elif key in REVIEW_VALUES:
+            values = REVIEW_VALUES[key] | lenses if key == 'lens' else REVIEW_VALUES[key]
+            if any(tail.startswith(v) and not re.match('[a-z0-9_-]', tail[len(v):]) for v in values):
+                return True
+        else:
+            return True
+    return False
+
+
 CLAIM_ID = re.compile(r'F-\d{3}')
 REFUTATIONS = ('confirmed', 'refuted', 'uncertain', 'no verdict', 'not run')
 FINALS = ('confirmed', 'refuted', 'uncertain')
@@ -67,6 +102,15 @@ def check_claims(claims):
             fail(f'Claim {claim["id"]} has the severity {claim["severity"]!r}; use one of {", ".join(SEVERITIES)}')
     if len({claim['id'] for claim in claims}) != len(claims):
         fail('The claims contain duplicate ids')
+    return claims
+
+
+def check_blind_claims(claims, lenses=frozenset()):
+    check_claims(claims)
+    for claim in claims:
+        for field in ('location', 'claim', 'failure_scenario'):
+            if has_attribution(claim[field], lenses):
+                fail(f'{claim["id"]}: rewrite {field} without reviewer attribution and validate again')
     return claims
 
 
@@ -176,11 +220,25 @@ def blind_claims(ledger, side):
     raws = raised_by(ledger)
     claims = [{name: issue.get(name) for name in CLAIM_FIELDS} for issue in ledger['issues'] if isinstance(issue, dict)
               and raws.get(issue.get('id')) and all(raw.get('source') != side for raw in raws[issue['id']])]
-    if ledger.get('version') == 2:
-        for claim in claims:
-            if any(ATTRIBUTION.search(str(claim[k])) for k in ('claim', 'failure_scenario')):
-                fail(f'{claim["id"]}: remove reviewer attribution from blind claims')
+    if claims and ledger.get('version') == 2:
+        lenses = {normalize(r['lens']) for r in entries(ledger, 'raw') if review_plan.text(r.get('lens'))}
+        return check_blind_claims(claims, lenses)
     return check_claims(claims) if claims else []
+
+
+def clear_previous_export(output):
+    """Invalidate a prior claims batch even if this run fails or has no claims."""
+    if output.exists() and output.stat().st_size:
+        # Never remove arbitrary files such as a plan or the ledger on a path mix-up.
+        check_claims(load(output))
+        output.unlink()
+
+
+def write_claims(output, claims):
+    with tempfile.TemporaryDirectory(dir=output.parent) as folder:
+        staged = Path(folder) / 'claims.json'
+        staged.write_text(json.dumps(claims, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        staged.replace(output)
 
 
 def reconcile(ledger, head, base, range_valid=True, plan=None):
@@ -330,6 +388,8 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == 'claims':
+            output = Path(args.output)
+            clear_previous_export(output)
             ledger = load(args.ledger)
             if args.plan or planned(ledger):
                 if not args.plan:
@@ -337,7 +397,7 @@ def main():
                 review_plan.coverage(load(args.plan), ledger)
             claims = blind_claims(ledger, args.side)
             if claims:
-                Path(args.output).write_text(json.dumps(claims, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+                write_claims(output, claims)
             report, code = {'claims': [claim['id'] for claim in claims], 'output': args.output if claims else None}, 0
         elif args.command == 'verdicts':
             if len(args.answer) > 2:
@@ -366,7 +426,7 @@ def main():
                     fail('--view requires --plan')
                 report['view'] = review_plan.view(report, ledger, args.view)
             code = 0 if report['consistent'] else 1
-    except ValueError as error:
+    except (ValueError, OSError) as error:
         print(f'FAIL: {error}', file=sys.stderr)
         return 2
     print(json.dumps(report, ensure_ascii=False, indent=2))

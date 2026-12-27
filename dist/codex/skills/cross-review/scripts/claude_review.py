@@ -37,7 +37,7 @@ import tempfile
 from urllib.parse import urlsplit
 
 # The sibling script holds the rules that both hosts and both refutation directions share.
-from review_ledger import SEVERITIES, VERDICTS, check_claims, check_verdicts
+from review_ledger import SEVERITIES, VERDICTS, check_blind_claims, check_verdicts
 
 INLINE_DIFF_CHARS = 200_000
 # A larger diff is split into files that one Read call returns whole.
@@ -387,7 +387,7 @@ def setup():
 
 def load_claims(path):
     # Only the five fields of a blind claim pass, so nothing about who raised it can reach the prompt.
-    return check_claims(json.loads(Path(path).read_text(encoding='utf-8-sig')))
+    return check_blind_claims(json.loads(Path(path).read_text(encoding='utf-8-sig')))
 
 
 def build_prompt(args, cwd, claims, rules=()):

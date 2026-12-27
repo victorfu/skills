@@ -2,7 +2,9 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 from test_review_ledger import HEAD, BASE, issue
@@ -196,3 +198,156 @@ class PlannerTests(unittest.TestCase):
             data['issues'] = [issue('F-001', claim=leak)]
             with self.assertRaises(ValueError):
                 ledger.blind_claims(data, 'claude')
+
+    def test_scope_evidence(self):
+        for host in planner.SIDES:
+            p = plan(host)
+            answers = results(p)
+            for value in ('ok', 'done', 'N/A', 'not checked', 'skipped', '未檢查', '未確認', '無法驗證',
+                          '  ', None, 42, ' ＯＫ！ ', ' Not   CHECKED... ', 'Ｎ／Ａ。', '尚未检查', 'No findings', '---'):
+                answers[-1]['checked']['refund.py'] = value
+                with self.subTest(host=host, value=value), self.assertRaisesRegex(ValueError, r'[CX]-2.*refund\.py'):
+                    check(p, answers)
+            for value in ('Traced refund.py:42 to checkout.py:115 and verified duplicate refunds are rejected.',
+                          '確認空值會回傳 N/A，呼叫端在顯示前有處理。', '  Verified null returns OK. Windows not checked.  '):
+                answers[-1]['checked']['refund.py'] = value
+                report = check(p, answers)
+                self.assertEqual(report['allowed_verdicts'], ['ready to merge'])
+                self.assertEqual(report['coverage']['reviewers'][-1]['checked']['refund.py'], value)
+            answers[0]['checked']['whole diff'] = 'Done!'
+            with self.subTest(host=host), self.assertRaisesRegex(ValueError, 'C-general.*whole diff'):
+                check(p, answers)
+
+    def test_incomplete_scope_and_retry(self):
+        p = plan()
+        p['assignments'][-1]['scope'].append('checkout.py')
+        answers = results(p)
+        last = answers[-1]
+        last['checked']['refund.py'] = 'N/A'
+        last['findings'] = [dict(key='empty', severity='high', confidence='high', introduced='yes')]
+        with self.assertRaisesRegex(ValueError, 'X-2.*refund.py'):
+            planner.seed(p, answers)
+        retry = deepcopy(dict(last, attempt=2))
+        del last['checked']['refund.py']
+        last.update(status='partial', not_checked=['refund.py'], reason='Missing evidence')
+        with self.assertRaisesRegex(ValueError, 'X-2.*refund.py'):
+            planner.seed(p, answers + [retry])
+        for attempts in (answers, answers + [dict(last, attempt=2)]):
+            data = planner.seed(p, attempts)
+            self.assertEqual(len(data['raw']), 1)
+            data['raw'][0]['issue'] = 'F-001'
+            for priority, allowed in [('should fix', ['needs clarification']),
+                                      ('must fix', ['merge after fixes', 'needs a redesign'])]:
+                data['issues'] = [issue('F-001', priority=priority)]
+                report = ledger.reconcile(data, HEAD, BASE, plan=p)
+                self.assertTrue(report['consistent'], report)
+                self.assertEqual(report['allowed_verdicts'], allowed)
+                self.assertEqual(report['coverage']['completed'], 3)
+                self.assertEqual(report['coverage']['missing'][0]['checked'], last['checked'])
+        retry['checked']['refund.py'] = 'Traced empty orders to the division'
+        data = planner.seed(p, answers + [retry])
+        data['raw'][0]['issue'] = 'F-001'
+        data['issues'] = [issue('F-001', final='refuted', priority=None)]
+        report = ledger.reconcile(data, HEAD, BASE, plan=p)
+        self.assertEqual(report['allowed_verdicts'], ['ready to merge'])
+        self.assertEqual(report['coverage']['completed'], 4)
+        self.assertEqual(report['coverage']['reviewers'][-1]['attempts'], 2)
+        self.assertEqual(report['counts']['codex'], 1)
+        p['assignments'][-1]['required'] = False
+        answers = results(p)
+        answers[-1].update(status='partial', reason='No evidence', checked={}, not_checked=['refund.py'])
+        report = check(p, answers)
+        self.assertEqual(report['allowed_verdicts'], ['ready to merge'])
+        self.assertEqual(report['coverage']['optional_missing'][0]['id'], 'X-2')
+
+    def test_blind_fields_both_directions(self):
+        for host, side in [('claude', 'codex'), ('codex', 'claude')]:
+            p = plan(host)
+            p['assignments'][-1]['lens'] = '退款 契約'
+            answers = results(p)
+            answers[-1]['findings'] = [dict(key='empty', severity='high', confidence='high', introduced='yes')]
+            data = planner.seed(p, answers)
+            data['raw'][0]['issue'] = 'F-001'
+            for field in ('claim', 'failure_scenario', 'location'):
+                for leak in ('X1 found a refund failure', 'C1 reported a bug', 'X1 指出退款錯誤', 'C1發現錯誤',
+                             'Codex reported this', 'Claude 指出', 'reviewer_id=X-1', 'Lens: tests', 'confidence: low',
+                             '退款（Reviewer：Claude）', '由ｘ１：指出', 'C-general', '來自X-general', 'C-1', 'X-2',
+                             'Lens：退款 契約', 'c12 IDENTIFIED this', 'source=codex', '"model":"claude-x"', 'raw_id=C1', 'plan_id=abc'):
+                    value = '退款 檔案.py:7 (' + leak + ')' if field == 'location' else leak
+                    data['issues'] = [issue('F-001', **{field: value})]
+                    with self.subTest(side=side, field=field, leak=leak), self.assertRaisesRegex(
+                            ValueError, f'F-001.*{field}'):
+                        ledger.blind_claims(data, side)
+                for value in ('When model=legacy, refunds fail.', 'model=yolo26', 'confidence=0.25', 'source=database',
+                              'lens=wide', '{"model":"legacy","source":"database","confidence":0.25,"lens":"wide"}',
+                              'Cell C1 contains X1', 'src/model.py:7', 'lens=testsuite', '退款 X1/C1.py:7-12', '@@ -7,2 +8,3 @@ Codex CLI'):
+                    data['issues'] = [issue('F-001', **{field: value})]
+                    with self.subTest(side=side, field=field, value=value):
+                        self.assertEqual(ledger.blind_claims(data, side)[0][field], value)
+
+    def test_planned_cli_validation(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+
+        def run(script, *args, code=0):
+            done = subprocess.run([sys.executable, script, *args, '--plan', 'plan.json'], cwd=folder,
+                                  capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(done.returncode, code, done.stderr)
+            if code == 2:
+                self.assertFalse(done.stdout)
+                return done.stderr
+            return json.loads(done.stdout)
+
+        def seed(code=0):
+            (folder / 'results.json').write_text(json.dumps(answers), encoding='utf-8')
+            return run(planner.__file__, 'seed', '--results', 'results.json', code=code)
+
+        def save():
+            (folder / 'ledger.json').write_text(json.dumps(data), encoding='utf-8')
+
+        p = plan()
+        (folder / 'plan.json').write_text(json.dumps(p), encoding='utf-8')
+        answers = results(p)
+        answers[-1]['checked']['refund.py'] = 'not checked'
+        self.assertIn('refund.py', seed(2))
+        answers[-1].update(status='partial', reason='Missing evidence', checked={}, not_checked=['refund.py'])
+        data = seed()
+        save()
+        args = ('check', '--ledger', 'ledger.json', '--head', HEAD, '--base', BASE)
+        report = run(ledger.__file__, *args)
+        self.assertEqual(report['allowed_verdicts'], ['needs clarification'])
+        self.assertEqual((report['coverage']['completed'], report['coverage']['required']), (3, 4))
+        answers = results(p)
+        data = seed()
+        data['results'][-1]['checked']['refund.py'] = 'ok'
+        save()
+        report = run(ledger.__file__, *args, code=1)
+        self.assertFalse(report['consistent'])
+        self.assertEqual(report['allowed_verdicts'], ['needs clarification'])
+
+        for side in planner.SIDES:
+            answers = results(p)
+            other = next(a for a in answers if a['source'] != side)
+            other['findings'] = [dict(key=k, severity='high', confidence='high', introduced='yes') for k in ('a', 'b')]
+            data = seed()
+            for i, raw in enumerate(data['raw'], 1):
+                raw['issue'] = f'F-00{i}'
+                data['issues'].append(issue(raw['issue']))
+            save()
+            output = folder / 'out.json'
+            export = ('claims', '--ledger', 'ledger.json', '--for', side, '--output', str(output))
+            self.assertEqual(run(ledger.__file__, *export)['claims'], ['F-001', 'F-002'])
+            data['issues'][1]['claim'] = 'Codex reported model=legacy fails'
+            save()
+            error = run(ledger.__file__, *export, code=2)
+            self.assertRegex(error, 'F-002.*claim')
+            self.assertNotIn('model=legacy', error)
+            self.assertFalse(output.exists())
+            data['issues'][1].update(location='退款 設定.py:7-9', claim='When model=legacy, refunds fail.',
+                                     failure_scenario='{"confidence":0.25,"lens":"wide"}')
+            save()
+            run(ledger.__file__, *export)
+            self.assertEqual(json.loads(output.read_text(encoding='utf-8')),
+                             [{k: row[k] for k in ('id', 'severity', 'location', 'claim', 'failure_scenario')}
+                              for row in data['issues']])
