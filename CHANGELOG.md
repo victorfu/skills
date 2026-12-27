@@ -2,16 +2,14 @@
 
 Behavior changes to the skills and the plugin package, newest first. These skills commit, push and post on your behalf, so read the entries between your installed version and the new one before updating. Docs-only and CI-only changes are left out.
 
-## Unreleased
+## 0.12.0 (2026-12-27)
 
-- Cross Review treats an explanation for skipping a scope as a coverage gap, even when the reviewer reports completion.
-- The local `watch-pr-feedback` receiver reads in-limit POST bodies before replying 404 on a wrong route and rejects truncated deliveries.
-
-- Cross Review rejects placeholder evidence for each scope and checks blind claims for reviewer attribution even in locations. Technical settings such as `model=legacy` can pass unchanged.
-
-- Cross Review now **defaults to automatic depth and a summary**. Choose Standard for the two broad reviews alone, Deep or Exhaustive for more focused checks. Additional work may increase usage. Required gaps prevent a ready verdict. Full, blocking and GitHub draft views share the same rulings. Existing invocations and historical ledgers still work.
-
-- New skill `cross-review`: Claude and Codex review a PR independently, each side tries to refute the other's findings, and only what survives is reported. It is review-only and offers to post or fix findings afterwards. It works from both clients: in Claude Code it uses the `pr-review-toolkit` and `codex` plugins; in Codex a bundled `claude_review.py` helper runs Claude through `claude -p` with read-only tools. Either way the PR's code is sent to both providers and uses both accounts. Every finding is tracked in a per-run ledger, a refuter sees only five neutral fields of a claim, a verdict without evidence is retried once and then counted as no verdict, and the host must trace a claim itself before reporting it as a bug even when the refutation failed. A fourth verdict, `needs clarification`, covers reviews that cannot say the PR is sound. A `review_ledger.py` helper writes the blind claims, checks the answers and reconciles the ledger; in Claude Code it needs Python 3.10+ and the host does the same by hand without it. The report names the model and effort each reviewer ran with; in Claude Code a `codex_settings.py` helper reads Codex's from its session file, which needs Python 3.10+ and is skipped without it. Project rule files the PR itself rewrites do not count as the project's rules, secret values are kept out of findings, and a comment posted afterwards carries no mentions, links or images.
+- Run the new `cross-review` skill from Claude Code or Codex to get independent PR reviews from both. Each reviewer challenges findings raised only by the other, and the host checks the evidence before reporting a defect. Review alone does not edit code or post comments.
+- Both CLIs must be installed and signed in. **The PR code goes to both configured providers and uses both accounts.** Claude Code also needs the `pr-review-toolkit` and `codex` plugins. The Codex host uses Python 3.10+ and runs `claude -p` with read-only tools.
+- **Cross Review defaults to automatic depth and a summary.** Higher-risk changes can trigger extra specialist reviews and increase usage. Use `--mode standard` for just the two broad reviews, `--deep` or `--mode exhaustive` for more checks. Use `--output full`, `blocking` or `github` for reviewer details, blockers or a GitHub draft.
+- Missing required checks prevent a ready verdict. Placeholder evidence and explanations for skipped checks count as gaps. The report distinguishes confirmed defects from unresolved risks and shows reviewer models and effort when available.
+- Cross Review tracks findings in a per-run ledger, checks blind claims for reviewer attribution and retries missing verdicts once. Claude Code can check the ledger manually without Python. Project rules come from the base revision, and GitHub drafts omit secrets, mentions, links and images.
+- The local `watch-pr-feedback` receiver reads bounded POST bodies before returning 404 on the wrong route, so Windows clients can receive the response. It also rejects truncated deliveries.
 
 ## 0.11.0 (2026-11-17)
 
