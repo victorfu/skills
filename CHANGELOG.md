@@ -2,6 +2,11 @@
 
 Behavior changes to the skills and the plugin package, newest first. These skills commit, push and post on your behalf, so read the entries between your installed version and the new one before updating. Docs-only and CI-only changes are left out.
 
+## 0.13.0 (2026-12-30)
+
+- Run `cross-review` on a local commit or range from Claude Code or Codex without pushing or opening a PR. Pass a SHA, `HEAD` or a range such as `HEAD~3..HEAD`. A single commit is compared with its first parent, including for merges. Use `--commit` for an all-digit SHA because bare numbers still select PRs.
+- Local reviews exclude uncommitted changes and skip GitHub checks and posting. **Code still goes to both configured model providers and uses both accounts.**
+
 ## 0.12.0 (2026-12-27)
 
 - Run the new `cross-review` skill from Claude Code or Codex to get independent PR reviews from both. Each reviewer challenges findings raised only by the other, and the host checks the evidence before reporting a defect. Review alone does not edit code or post comments.
