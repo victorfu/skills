@@ -46,6 +46,18 @@ class PlannerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 planner.parse(args.split())
 
+    def test_local_targets(self):
+        for target in ('14472b84', 'HEAD', 'HEAD~2', 'HEAD^2', 'e58aa739..14472b84'):
+            self.assertEqual(planner.parse(['--deep', target, '--output', 'full', '測試']),
+                             dict(local=target, pr=None, mode='deep', output='full', focus=['測試']))
+        self.assertEqual(planner.parse(['12345678'])['pr'], '12345678')
+        self.assertEqual(planner.parse(['--commit', '12345678'])['local'], '12345678')
+        self.assertEqual(planner.parse(['--', '14472b84'])['focus'], ['14472b84'])
+        for args in ('--commit', '--commit -x', '--commit main', 'HEAD..', 'HEAD...HEAD', 'HEAD 29',
+                     '29 --commit HEAD', '--commit HEAD --commit HEAD', 'HEAD..HEAD;echo'):
+            with self.assertRaises(ValueError):
+                planner.parse(args.split())
+
     def test_auto_and_batches(self):
         for risks in (['payments'], ['cross-module'], ['contract'], ['permissions']):
             p = planner.make_plan(planner.parse([]), dict(spec(), risks=risks))

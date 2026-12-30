@@ -2,13 +2,16 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import unicodedata
 import uuid
 
 SIDES = ('claude', 'codex')
+REV = re.compile(r'(?:HEAD|[0-9a-fA-F]{7,64})(?:~[0-9]+|\^[0-9]*)*')
 SEVERITIES = ('critical', 'high', 'medium', 'low')
 INTRODUCED = ('yes', 'no', 'unclear')
 COMMIT = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?')
@@ -34,13 +37,17 @@ def strings(value):
 def parse(tokens):
     """Receive the host's literal argument array, never a command to evaluate."""
     require(strings(tokens), 'Expected a JSON array of nonempty arguments')
-    options, focus, pr = {}, [], None
+    options, focus, pr, local = {}, [], None, None
     args = iter(tokens)
     for token in args:
         if token == '--':
             focus.extend(args)
             break
-        if token.startswith('-'):
+        if token == '--commit':
+            require(pr is None and local is None, 'Specify only one review target')
+            local = next(args, '')
+            require(REV.fullmatch(local), '--commit needs a local SHA or HEAD revision')
+        elif token.startswith('-'):
             require(token in ('--deep', '--mode', '--output'), f'Unknown option {token}. Use -- before literal focus')
             key = 'output' if token == '--output' else 'mode'
             choices = OUTPUTS if key == 'output' else ('auto', *LIMITS)
@@ -48,11 +55,45 @@ def parse(tokens):
             require(value in choices, f'{token} needs one of {", ".join(choices)}')
             require(key not in options, f'Repeated or conflicting --{key}')
             options[key] = value
-        elif not focus and pr is None and PR.fullmatch(token):
+        elif not focus and PR.fullmatch(token):
+            require(pr is None and local is None, 'Specify only one review target')
             pr = token
+        elif not focus and (REV.fullmatch(token) or ('..' in token and '/' not in token)):
+            require(pr is None and local is None, 'Specify only one review target')
+            parts = token.split('..')
+            require(len(parts) <= 2 and all(REV.fullmatch(p) for p in parts), 'Expected base..head using SHAs or HEAD revisions')
+            local = token
         else:
             focus.append(token)
-    return dict(pr=pr, focus=focus, mode=options.get('mode', 'auto'), output=options.get('output', 'summary'))
+    result = dict(pr=pr, focus=focus, mode=options.get('mode', 'auto'), output=options.get('output', 'summary'))
+    if local:
+        result['local'] = local
+    return result
+
+
+def resolve_local(repo, target):
+    """Pin the selected commits once, before creating the detached worktree."""
+    def git(*args):
+        return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True,
+                              errors='replace', env=dict(os.environ, GIT_NO_LAZY_FETCH='1'))
+
+    def resolve(rev):
+        result = git('rev-parse', '--verify', '--end-of-options', rev + '^{commit}')
+        sha = result.stdout.strip()
+        require(not result.returncode and not result.stderr and COMMIT.fullmatch(sha),
+                f'Cannot resolve unique local commit {rev}. Check the SHA and local history.')
+        if not rev.startswith('HEAD') and not ('^' in rev or '~' in rev):
+            require(sha.startswith(rev.lower()), f'Expected a commit SHA, got a named ref {rev}')
+        return sha
+
+    base, _, tip = target.rpartition('..')
+    head = resolve(tip)
+    base = resolve(base or head + '^1')
+    require(git('merge-base', '--is-ancestor', base, head).returncode == 0,
+            'Local base must be an ancestor of head')
+    require(git('diff', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
+                base, head, '--').returncode == 1, 'Empty or unreadable local diff')
+    return dict(head=head, base=base)
 
 
 def effective_mode(requested, risks):
@@ -289,7 +330,9 @@ def view(report, ledger, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    commands.add_parser('parse').add_argument('--args', required=True)
+    parse_cmd = commands.add_parser('parse')
+    parse_cmd.add_argument('--args', required=True)
+    parse_cmd.add_argument('--repo', help='Resolve local targets in this checkout')
     freeze = commands.add_parser('freeze')
     freeze.add_argument('--args', required=True)
     freeze.add_argument('--spec', required=True)
@@ -308,6 +351,9 @@ def main():
             out = seed(read(args.plan), read(args.results))
         else:
             out = parse(read(args.args))
+            if args.command == 'parse' and 'local' in out:
+                require(args.repo, 'Local review needs --repo pointing to the checkout')
+                out.update(resolve_local(args.repo, out['local']))
             if args.command == 'freeze':
                 plan = make_plan(out, read(args.spec))
                 out = dict(plan=plan, plan_id=plan_id(plan), batches=batches(plan, args.slots))

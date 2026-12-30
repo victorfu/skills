@@ -22,7 +22,7 @@ Codex runs inside the worktree here, so two things in it can run programs on the
 
 ## Review
 
-Write `<scratchpad>/brief.md` with the Write tool: a first line `PR title: <title>`, the PR's purpose in a few lines, and the user's focus text. Add the diff command from section 1 of the skill, saying that any diff Codex runs itself must keep its options. Name every rule file the PR changes, saying that the version before the PR is the one that counts, and add the skill's rule about secret values. Name every submodule the PR changes: the plugin's own diff leaves those out when the PR's `.gitmodules` says to ignore them. Start Codex first and run both concurrently when possible.
+Write `<scratchpad>/brief.md` with the Write tool: a first line `PR title: <title>` or `Local review <base>..<head>: <title>`, the PR's purpose in a few lines, and the user's focus text. Add the diff command from section 1 of the skill, saying that any diff Codex runs itself must keep its options. Name every rule file the PR changes, saying that the version before the PR is the one that counts, and add the skill's rule about secret values. Name every submodule the PR changes: the plugin's own diff leaves those out when the PR's `.gitmodules` says to ignore them. Start Codex first and run both concurrently when possible.
 
 **Codex**: Bash with `run_in_background: true`. Pass the brief exactly like this: the shell does not evaluate what `$(cat ...)` returns, and after `--` the script does not read it as options.
 
@@ -32,11 +32,11 @@ node "<companion>" adversarial-review --json --cwd "<worktree>" --base <BASE_SHA
 
 Findings are in `.result.findings`. If the command exits non-zero, `.result` is null or `.codex.status` is not 0, the review failed: see `.parseError` and `.codex.stderr`.
 
-**Claude**: Skill tool, `pr-review-toolkit:review-pr`, args `code tests errors types comments parallel`. Leave out `simplify`: that agent edits code. The command looks at the current directory's `git diff` by default, which is the wrong code here, so every agent prompt must include:
+**Claude**: Skill tool, `pr-review-toolkit:review-pr`, args `code tests errors types comments parallel`. Leave out `simplify`: that agent edits code. The command looks at the current directory's `git diff` by default, which is the wrong code here, so every agent prompt must include the following. For local targets explicitly skip PR discovery and verify toolkit evidence covers the pinned diff before counting it.
 
 - the worktree's absolute path, and that all files are read from there
 - the diff command from section 1 of the skill, with all its options
-- the PR title, its purpose and the user's focus text
+- the PR or local change title, its purpose and the user's focus text
 - read-only: no edits, no commits, no GitHub comments, and no running the PR's code
 - the rule files the PR changes, and that the version before the PR (`git show <BASE_SHA>:<path>`) is the one that counts
 - no secret values in the answer: the file, the line and the kind of secret only

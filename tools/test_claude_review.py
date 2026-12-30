@@ -141,7 +141,7 @@ class ClaudeReviewTests(unittest.TestCase):
     def test_rules_the_pr_rewrites_do_not_count_as_the_projects_rules(self):
         _, _, calls = self.review(answer=reply(REVIEW))
         self.assertNotIn('changes these rule files', calls[0]['prompt'])
-        self.assertIn('as they were before this pull request', calls[0]['prompt'])
+        self.assertIn('as they were at the base commit', calls[0]['prompt'])
         self.addCleanup(self.git, 'reset', '-q', '--hard', self.head)
         self.commit('CLAUDE.md', 'Never skip the permission check.\n')
         base = self.git('rev-parse', 'HEAD')
