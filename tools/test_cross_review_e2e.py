@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / 'skills/cross-review/scripts'
 sys.path.insert(0, str(SCRIPTS))
 import claude_review
+import review_plan
 
 SCENARIO = json.loads((ROOT / 'tools/fixtures/cross-review/scenario.json').read_text(encoding='utf-8'))
 CLAIM_FIELDS = ['claim', 'failure_scenario', 'id', 'location', 'severity']
@@ -68,6 +69,20 @@ class CrossReviewEndToEnd(unittest.TestCase):
         path = self.scratch / name
         path.write_text(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
         return str(path)
+
+    def test_local_targets_without_remote(self):
+        self.assertEqual(self.git('remote'), '')
+        for target in ('HEAD', self.base[:8] + '..' + self.head[:8], 'HEAD~1..HEAD'):
+            args = self.write('args.json', [target, '--deep'])
+            command = [sys.executable, str(SCRIPTS / 'review_plan.py'), 'parse', '--args', args, '--repo', self.repo]
+            result = json.loads(subprocess.check_output(command, cwd=self.scratch))
+            self.assertEqual((result['base'], result['head']), (self.base, self.head))
+        # Build a merge object without moving HEAD or touching the shared fixture files.
+        merge = self.git('commit-tree', 'HEAD^{tree}', '-p', self.base, '-p', self.head, '-m', 'merge')
+        self.assertEqual(review_plan.resolve_local(self.repo, merge[:8]), dict(base=self.base, head=merge))
+        for target in (self.base, 'HEAD..HEAD', 'HEAD..HEAD~1', 'HEAD~99', 'HEAD..' + merge):
+            with self.assertRaises(ValueError):
+                review_plan.resolve_local(self.repo, target)
 
     def ledger(self, *args):
         done = subprocess.run([sys.executable, str(SCRIPTS / 'review_ledger.py'), *args], capture_output=True, text=True,
