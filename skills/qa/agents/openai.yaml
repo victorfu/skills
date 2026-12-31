@@ -1,0 +1,6 @@
+interface:
+  display_name: "QA"
+  short_description: "Test a running web UI and report verified defects"
+  default_prompt: "Use $devflow:qa to test the running URL I provide and report coverage, evidence and verified defects."
+policy:
+  allow_implicit_invocation: false

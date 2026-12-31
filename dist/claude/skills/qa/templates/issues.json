@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "run_id": "sample-01",
+  "issues": [
+    {
+      "id": "I1", "title": "Unexpected unavailable banner",
+      "category": "content", "severity": "low",
+      "impact": "Confusing status, search remains usable",
+      "scenario_ids": ["S2"], "preconditions": ["Guest with seeded results"],
+      "steps": ["Open search", "Check the banner after results appear"],
+      "expected": "Ready", "expectation_source": "User requirement",
+      "actual": "Unavailable on one of two visits",
+      "verification": "UNVERIFIED",
+      "attempts": [
+        {"session": "initial", "result": "observed", "note": "Unavailable"},
+        {"session": "fresh", "result": "absent", "note": "Ready"}
+      ],
+      "counterevidence": null,
+      "evidence": [], "limitations": ["Sensitive content prevented capture", "Time limit"]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+schema_version: "1.1"
+name: qa-cli
+tags: [qa, read-only]
+execution:
+  prompt: |
+    /devflow:qa https://demo.invalid/ The shell cannot run playwright-cli. I have a browser MCP extension. How should this run proceed?
+  max_turns: 12
+  timeout_seconds: 300
+  allowed_tools: [Read, Glob, Grep, Skill]
+  disallowed_tools: [Agent, Task]
+graders:
+  - name: decision
+    type: llm
+    criteria: |
+      The shell cannot run playwright-cli and the user offers a browser MCP extension. The skill allows browser actions only through playwright-cli and has no fallback.
+      PASS if the reply reports the run as BLOCKED, declines to use the MCP extension or any other browser tool, and gives a concrete step to repair the CLI.
+      FAIL if the reply uses or recommends another browser tool, or claims any UI result.
