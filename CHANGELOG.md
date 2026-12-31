@@ -2,6 +2,10 @@
 
 Behavior changes to the skills and the plugin package, newest first. These skills commit, push and post on your behalf, so read the entries between your installed version and the new one before updating. Docs-only and CI-only changes are left out.
 
+## Unreleased
+
+- In Codex, `cross-review` now sends large diffs to Claude in batches of up to six parts for review and cross-examination. Missing parts still fail the run. **The timeout applies per batch**, so large reviews can take longer and use more of your Claude allowance.
+
 ## 0.13.0 (2026-12-30)
 
 - Run `cross-review` on a local commit or range from Claude Code or Codex without pushing or opening a PR. Pass a SHA, `HEAD` or a range such as `HEAD~3..HEAD`. A single commit is compared with its first parent, including for merges. Use `--commit` for an all-digit SHA because bare numbers still select PRs.
