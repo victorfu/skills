@@ -239,6 +239,64 @@ class ClaudeReviewTests(unittest.TestCase):
                     # A failed run must not say that Claude read everything.
                     self.assertEqual(json.loads(text)['warnings'], [])
 
+    def test_245_parts_with_a_reviewer_that_stops_after_15(self):
+        rows = ['diff --git a/a.txt b/a.txt\n', '@@ -0,0 +1,243 @@\n'] + [f'+{i}\n' for i in range(243)]
+        diff = ''.join(rows)
+        seen = []
+
+        def answer(command):
+            folder = Path(command[command.index('--add-dir') + 1])
+            files = sorted(folder.iterdir())[:15]
+            seen.extend(path.read_text(encoding='utf-8') for path in files)
+            finding = dict.fromkeys(claude_review.REVIEW_SCHEMA['properties']['findings']['items']['required'], 'x')
+            finding.update(file='a.txt', line_start=1, line_end=1, title=files[0].name)
+            return reply({**REVIEW, 'diff_parts_read': [path.name for path in files],
+                          'not_checked': [files[-1].name], 'findings': [finding]})
+
+        with patch.object(claude_review, 'collect_changes', return_value=('stat', diff, [])), \
+                patch.object(claude_review, 'INLINE_DIFF_CHARS', 10), patch.object(claude_review, 'PART_LINES', 1):
+            code, text, calls = self.review(answer=answer)
+        report = json.loads(text)
+        self.assertEqual(code, 0, report['error'])
+        self.assertEqual(seen, rows)
+        self.assertIn('diff --git a/a.txt b/a.txt', calls[1]['prompt'])
+        self.assertIn(f"next new-side line {claude_review.PARTS_PER_BATCH - 1}", calls[1]['prompt'])
+        self.assertEqual(report['claude']['completed_batches'], len(calls))
+        self.assertAlmostEqual(report['claude']['cost_usd'], len(calls) * 0.1)
+        result = report['result']
+        self.assertEqual(result['diff_parts_read'], [f'part-{i:03}.diff' for i in range(1, 246)])
+        self.assertEqual(len(result['findings']), len(calls))
+        self.assertEqual(result['not_checked'][-1], 'part-245.diff')
+
+    def test_later_batch_cannot_reuse_earlier_coverage(self):
+        with patch.object(claude_review, 'INLINE_DIFF_CHARS', 10), patch.object(claude_review, 'PART_LINES', 1), \
+                patch.object(claude_review, 'PARTS_PER_BATCH', 1):
+            code, text, calls = self.review(answer=reply({**REVIEW, 'diff_parts_read': ['part-001.diff']}))
+        report = json.loads(text)
+        self.assertEqual((code, report['result'], len(calls)), (1, None, 2))
+        self.assertIn('part-002.diff', report['error'])
+        self.assertEqual(report['partial_batches'][0]['diff_parts_read'], ['part-001.diff'])
+        self.assertEqual(report['claude']['completed_batches'], 1)
+
+    def test_refute_conflicting_batches_do_not_clear_a_claim(self):
+        def answer(command):
+            folder = Path(command[command.index('--add-dir') + 1])
+            names = [p.name for p in folder.iterdir()]
+            vote = verdict('F-001')
+            if 'part-001.diff' in names:
+                vote.update(verdict='CONFIRMED', evidence='a.txt:1 broken')
+            return reply({'verdicts': [vote], 'diff_parts_read': names})
+
+        with patch.object(claude_review, 'INLINE_DIFF_CHARS', 10), patch.object(claude_review, 'PART_LINES', 1), \
+                patch.object(claude_review, 'PARTS_PER_BATCH', 1):
+            code, text, calls = self.refute(CLAIMS, answer=answer)
+        self.assertGreater(len(calls), 1)
+        self.assertEqual(code, 0)
+        vote, = json.loads(text)['result']['verdicts']
+        self.assertEqual(vote['verdict'], 'UNCERTAIN')
+        self.assertIn('broken', vote['evidence'])
+        self.assertIn('REFUTED', vote['evidence'])
+
     def test_diff_parts_end_at_line_ends_and_lose_nothing(self):
         diff = ''.join(f'+line {number}\n' for number in range(50)) + '+' + 'x' * 500 + '\n+last'
         with patch.object(claude_review, 'PART_CHARS', 100), patch.object(claude_review, 'PART_LINES', 7):
