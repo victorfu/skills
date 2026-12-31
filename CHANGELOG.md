@@ -6,6 +6,10 @@ Behavior changes to the skills and the plugin package, newest first. These skill
 
 - Added explicit `qa` for black-box testing of an authorized running web UI. Only this skill requires Microsoft playwright-cli. It reports coverage, fresh-session verification and evidence locally, with a default limit of 15 minutes or 60 actions. It stops with BLOCKED when `PLAYWRIGHT_MCP_*` or `PWTEST_*` variables or a playwright-cli `cli.config.json` could attach an existing browser or profile.
 
+## 0.13.1 (2026-12-31)
+
+- In Codex, `cross-review` now sends large diffs to Claude in batches of up to six parts for review and cross-examination. Missing parts still fail the run. **The timeout applies per batch**, so large reviews can take longer and use more of your Claude allowance.
+
 ## 0.13.0 (2026-12-30)
 
 - Run `cross-review` on a local commit or range from Claude Code or Codex without pushing or opening a PR. Pass a SHA, `HEAD` or a range such as `HEAD~3..HEAD`. A single commit is compared with its first parent, including for merges. Use `--commit` for an all-digit SHA because bare numbers still select PRs.
