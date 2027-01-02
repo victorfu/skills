@@ -169,7 +169,7 @@ Claude and Codex each review the change, in a worktree separate from your checko
 | Claude Code | `pr-review-toolkit` | adversarial review from the `codex` plugin |
 | Codex | bundled `claude_review.py`, which runs `claude -p` with only file reading and search | a fresh subagent |
 
-The PR's code is sent to both Anthropic and OpenAI and uses both accounts. The Codex sandbox blocks Claude's network access, so the helper runs outside it with your approval. Codex asks first whether the code may go to Anthropic; to skip the question, say so when you invoke it, for example "you may send this PR's code to Anthropic for the Claude review".
+In Codex, `$cross-review 123` starts both reviews without a separate confirmation when Claude reports exactly `Anthropic`. A PR URL works too. Both providers receive code and findings, and both accounts incur usage. Codex still applies its normal approval rules for running Claude outside the sandbox. Local changes, inferred PRs and other destinations (including gateways) still need explicit authorization. A destination change pauses the review.
 
 It does not edit code, commit, push or post to GitHub, and does not run the PR's code or tests unless you ask; for PRs it offers to post or fix the findings afterwards and does so only if you agree. If a reviewer is missing or not signed in, it stops instead of continuing with one. The helper has offline tests, and its `setup` and `refute` commands were tried against the real Claude CLI on Windows. One review of a small merged PR ran from start to finish in Codex on Windows; neither side found anything, so the refutation step was skipped and has not been verified in a full run. The workflow has not been verified from this plugin in Claude Code.
 

@@ -169,7 +169,7 @@ Claude 與 Codex 會在與你的 checkout 分開的 worktree 各自審查指定�
 | Claude Code | `pr-review-toolkit` | `codex` plugin 的 adversarial review |
 | Codex | 內附的 `claude_review.py`，以 `claude -p` 執行，只能讀取與搜尋檔案 | 全新的 subagent |
 
-PR 的程式碼會同時送到 Anthropic 與 OpenAI，並使用兩邊帳號的額度。Codex 的 sandbox 會擋住 Claude 的網路，因此這支腳本需要你核准在 sandbox 外執行。Codex 會先問你是否同意把程式碼送到 Anthropic；想省略這一步，可以在叫用時直接說明，例如「可以把這個 PR 的程式碼送到 Anthropic 給 Claude 審查」。
+在 Codex 輸入 `$cross-review 123` 或明確指定 PR 網址，且 Claude 回報的目的地為 `Anthropic` 時，會直接啟動雙方審查，不再另外詢問。程式碼與審查結果會送到雙方服務商，並使用兩邊帳號的額度。Claude 在 sandbox 外執行仍受 Codex 核准機制管控。本機變更、自動推斷的 PR、其他服務商或自訂閘道仍需明確授權。目的地中途變更時會暫停並重新確認。
 
 它不會修改程式碼、commit、push 或在 GitHub 留言；除非你要求，也不會執行 PR 的程式碼或測試。PR 審查後會詢問是否要發布或修正，你同意才會執行。任一方未安裝或未登入時會直接停止，不會只用一方繼續。腳本有離線測試，`setup` 與 `refute` 也已在 Windows 上用真的 Claude CLI 試過。已在 Windows 的 Codex 上，用一個已 merge 的小型 PR 從頭到尾跑過一次；兩方都沒有發現問題，因此略過了互相反駁，這一步尚未在完整流程中驗證。Claude Code 端也尚未從這個 plugin 驗證。
 
