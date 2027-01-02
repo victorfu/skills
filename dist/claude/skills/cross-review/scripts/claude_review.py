@@ -6,7 +6,7 @@ The counterpart of Codex's plugin for Claude Code, for clients that are not Clau
   setup                                   is claude installed, signed in and reachable, and where does it send code?
   review --cwd W --base SHA --brief F     adversarial review of SHA..HEAD in worktree W
   refute --cwd W --base SHA --claims F    try to refute a JSON list of claims
-  review|refute ... --destination D       required: setup's "destination", as the user agreed to it
+  review|refute ... --destination D       required: exact "destination" from setup for this run
   review|refute ... --print-prompt        print the prompt only, for another reviewer
   review|refute ... --model M --effort E  passed to claude; without them Claude Code picks its defaults
 
@@ -692,7 +692,7 @@ def main():
             sub.add_argument('--brief', help='UTF-8 file: change title, purpose and the user\'s focus')
         else:
             sub.add_argument('--claims', required=True, help='UTF-8 JSON list of {id, severity, location, claim, failure_scenario}')
-        sub.add_argument('--destination', help='the "destination" that setup printed and the user agreed to; nothing is '
+        sub.add_argument('--destination', help='the "destination" that setup printed for this run; nothing is '
                                                'sent when claude would send the code elsewhere')
         sub.add_argument('--model', help='Claude model; without it Claude Code picks its default')
         sub.add_argument('--effort', help='reasoning effort, as claude --effort takes it; without it Claude Code picks its default')
@@ -706,7 +706,7 @@ def main():
         print(report_text(report))
         return 0 if report['ready'] else 1
     if not args.print_prompt and not (args.destination or '').strip():
-        parser.error('--destination is required: the "destination" that setup printed and the user agreed to')
+        parser.error('--destination is required: the "destination" that setup printed for this run')
     if args.print_prompt:
         try:
             _, _, prompt, schema = prepare(args)

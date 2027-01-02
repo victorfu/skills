@@ -2,6 +2,10 @@
 
 Behavior changes to the skills and the plugin package, newest first. These skills commit, push and post on your behalf, so read the entries between your installed version and the new one before updating. Docs-only and CI-only changes are left out.
 
+## Unreleased
+
+- In Codex, when you give `cross-review` a PR number or URL and Claude reports exactly `Anthropic`, **the review can send code to both providers without a separate chat confirmation**. Platform approvals still apply. Local changes, inferred PRs and other destinations still require explicit authorization.
+
 ## 0.13.1 (2026-12-31)
 
 - In Codex, `cross-review` now sends large diffs to Claude in batches of up to six parts for review and cross-examination. Missing parts still fail the run. **The timeout applies per batch**, so large reviews can take longer and use more of your Claude allowance.
