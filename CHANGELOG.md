@@ -2,7 +2,7 @@
 
 Behavior changes to the skills and the plugin package, newest first. These skills commit, push and post on your behalf, so read the entries between your installed version and the new one before updating. Docs-only and CI-only changes are left out.
 
-## Unreleased
+## 0.14.0 (2027-01-02)
 
 - In Codex, when you give `cross-review` a PR number or URL and Claude reports exactly `Anthropic`, **the review can send code to both providers without a separate chat confirmation**. Platform approvals still apply. Local changes, inferred PRs and other destinations still require explicit authorization.
 
